@@ -42,6 +42,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -252,6 +253,12 @@ func main() {
 		return
 	}
 	load()
+	// chat ids are "@12"; models often drop the @ ("12"): accept both
+	if len(a) > 2 && a[0] != "new" && a[0] != "pair" {
+		if _, err := strconv.Atoi(a[2]); err == nil {
+			a[2] = "@" + a[2]
+		}
+	}
 	need := func(n int) {
 		if len(a) < n {
 			die("%s: missing arguments", a[0])
