@@ -9,7 +9,14 @@
 //	goblin-agent alerts HOST                     HOST's recent alerts (newest first)
 //	goblin-agent launchers HOST                  what HOST can start
 //	goblin-agent models HOST                     HOST's local model servers and what they have loaded
-//	goblin-agent new HOST KIND [NAME] [CWD]      start a chat, prints its id
+//	goblin-agent new HOST KIND [NAME] [CWD] [--prompt TEXT]
+//	                                             start a chat, prints its id; --prompt is typed in once it is ready
+//	goblin-agent nodes [--json]                  every computer: online, power, launchers (model, local), loaded models,
+//	                                             busy chats: what the orchestrator plans with
+//	goblin-agent wait HOST CHAT [SECONDS]        until the chat stops working (done, permission, question, ended);
+//	                                             prints the status and its last message (default 1800 s)
+//	goblin-agent last HOST CHAT                  the chat's last message (its newest alert)
+//	--local-only (or GOBLIN_LOCAL_ONLY=1)        never start a launcher that is not on a local model
 //	goblin-agent type HOST CHAT TEXT...          type TEXT and press Enter
 //	goblin-agent keys HOST CHAT KEY...           press keys (Enter, Escape, Up, C-c, ...)
 //	goblin-agent screen HOST CHAT [LINES]        print the chat's screen
@@ -208,8 +215,30 @@ func findHost(q string) *hostRef {
 	return nil
 }
 
+var localOnly = os.Getenv("GOBLIN_LOCAL_ONLY") == "1"
+
+// flags pulls --local-only and --prompt TEXT out of the arguments (they may come anywhere).
+func flags(in []string) (args []string, prompt string, asJSON bool) {
+	for i := 0; i < len(in); i++ {
+		switch in[i] {
+		case "--local-only":
+			localOnly = true
+		case "--json":
+			asJSON = true
+		case "--prompt":
+			if i+1 < len(in) {
+				prompt = in[i+1]
+				i++
+			}
+		default:
+			args = append(args, in[i])
+		}
+	}
+	return args, prompt, asJSON
+}
+
 func main() {
-	a := os.Args[1:]
+	a, prompt, asJSON := flags(os.Args[1:])
 	if len(a) == 0 {
 		fmt.Println(strings.SplitN(usage, "\n\n", 2)[0])
 		os.Exit(2)
@@ -253,6 +282,19 @@ func main() {
 		for _, s := range ss {
 			fmt.Printf("%v\t%v\t%v\t%v\t%v\n", s["id"], s["name"], s["status"], s["command"], s["cwd"])
 		}
+	case "nodes":
+		nodes(asJSON)
+	case "wait":
+		need(3)
+		secs := 1800
+		if len(a) > 3 {
+			fmt.Sscan(a[3], &secs)
+		}
+		waitChat(findHost(a[1]), a[2], time.Duration(secs)*time.Second)
+	case "last":
+		need(3)
+		h := findHost(a[1])
+		fmt.Println(lastMessage(h, paneOf(h, a[2])))
 	case "alerts":
 		need(2)
 		var al []map[string]any
@@ -296,7 +338,23 @@ func main() {
 		}
 	case "new":
 		need(3)
-		body := map[string]any{"kind": a[2]}
+		h := findHost(a[1])
+		if localOnly {
+			var ls []core.Launcher
+			if err := call(h, "GET", "/api/launchers", nil, &ls); err != nil {
+				die("%v", err)
+			}
+			ok := false
+			for _, l := range ls {
+				if l.Kind == a[2] && l.IsLocal() {
+					ok = true
+				}
+			}
+			if !ok {
+				die("%s on %s is not a local-model launcher (local only)", a[2], h.Name)
+			}
+		}
+		body := map[string]any{"kind": a[2], "prompt": prompt, "by": me()}
 		if len(a) > 3 {
 			body["name"] = a[3]
 		}
@@ -304,7 +362,7 @@ func main() {
 			body["cwd"] = a[4]
 		}
 		var made struct{ ID string }
-		if err := call(findHost(a[1]), "POST", "/api/sessions", body, &made); err != nil {
+		if err := call(h, "POST", "/api/sessions", body, &made); err != nil {
 			die("%v", err)
 		}
 		fmt.Println(made.ID)
@@ -348,3 +406,188 @@ func main() {
 const usage = `usage: goblin-agent pair [NAME] | hosts | list HOST | launchers HOST | new HOST KIND [NAME] [CWD] | type HOST CHAT TEXT | keys HOST CHAT KEY... | screen HOST CHAT [LINES] | stop HOST CHAT
 
 `
+
+// me: the chat this agent runs in ("<host id>/<pane>"), recorded as `by` on the chats it starts.
+func me() string {
+	p := os.Getenv("GOBLIN_CHAT")
+	if p == "" {
+		p = os.Getenv("TMUX_PANE")
+	}
+	if p == "" || os.Getenv("GOBLIN_KIND") == "" {
+		return ""
+	}
+	return st.Local.ID + "/" + p
+}
+
+type chat struct {
+	ID, Pane, Name, Status, Last string
+	Pending                      *struct{ Body string }
+}
+
+func chats(h *hostRef) ([]chat, error) {
+	var cs []chat
+	err := call(h, "GET", "/api/sessions", nil, &cs)
+	return cs, err
+}
+
+func paneOf(h *hostRef, id string) string {
+	cs, _ := chats(h)
+	for _, c := range cs {
+		if c.ID == id || c.Pane == id {
+			return c.Pane
+		}
+	}
+	return id
+}
+
+func lastMessage(h *hostRef, pane string) string {
+	var al []struct {
+		Pane, Type, Title, Body string
+	}
+	call(h, "GET", "/api/alerts", nil, &al)
+	for _, x := range al { // newest first
+		if x.Pane == pane {
+			return strings.TrimSpace(x.Title + ": " + x.Body)
+		}
+	}
+	return ""
+}
+
+// waitChat polls until the chat is no longer working.
+func waitChat(h *hostRef, id string, max time.Duration) {
+	end, seenWork := time.Now().Add(max), false
+	for {
+		cs, err := chats(h)
+		if err != nil {
+			die("%v", err)
+		}
+		var c *chat
+		for i := range cs {
+			if cs[i].ID == id || cs[i].Pane == id {
+				c = &cs[i]
+			}
+		}
+		if c == nil {
+			fmt.Println("ended")
+			return
+		}
+		switch c.Status {
+		case "working":
+			seenWork = true
+		case "permission", "question", "done":
+			fmt.Println(c.Status)
+			fmt.Println(lastMessage(h, c.Pane))
+			return
+		case "idle":
+			if seenWork {
+				fmt.Println("idle")
+				fmt.Println(lastMessage(h, c.Pane))
+				return
+			}
+		}
+		if time.Now().After(end) {
+			fmt.Println("timeout (" + c.Status + ")")
+			return
+		}
+		time.Sleep(5 * time.Second)
+	}
+}
+
+type nodeInfo struct {
+	Name, ID string
+	Online   bool
+	Hub      bool
+	Via      string
+	Power    struct {
+		AC      bool `json:"ac"`
+		Battery int  `json:"battery"`
+	} `json:"power"`
+	Launchers []core.Launcher `json:"launchers"`
+	Models    []struct {
+		Name, URL string
+		Up        bool
+		Models    []struct {
+			ID, State string
+			Ctx       int
+		}
+	} `json:"models"`
+	Busy  int `json:"busy"`
+	Chats int `json:"chats"`
+}
+
+// nodes: what every computer can do right now (the orchestrator's planning input).
+func nodes(asJSON bool) {
+	nv := network()
+	var out []nodeInfo
+	for _, h := range nv.Hosts {
+		n := nodeInfo{Name: h.Name, ID: h.ID, Online: h.Online, Hub: h.ID == nv.Hub, Via: h.Via}
+		if h.Online {
+			r := h.hostRef
+			var info struct {
+				Power     json.RawMessage `json:"power"`
+				Launchers []core.Launcher `json:"launchers"`
+				Features  []string        `json:"features"`
+			}
+			if call(&r, "GET", "/api/info", nil, &info) == nil {
+				json.Unmarshal(info.Power, &n.Power)
+				if len(info.Power) == 0 {
+					n.Power.AC, n.Power.Battery = true, -1
+				}
+				for _, l := range info.Launchers {
+					if !localOnly || l.IsLocal() {
+						n.Launchers = append(n.Launchers, l)
+					}
+				}
+				for _, f := range info.Features {
+					if f == "models" {
+						call(&r, "GET", "/api/models", nil, &n.Models)
+					}
+				}
+			}
+			if cs, err := chats(&r); err == nil {
+				n.Chats = len(cs)
+				for _, c := range cs {
+					if c.Status == "working" {
+						n.Busy++
+					}
+				}
+			}
+		}
+		out = append(out, n)
+	}
+	if asJSON {
+		b, _ := json.MarshalIndent(out, "", "  ")
+		fmt.Println(string(b))
+		return
+	}
+	for _, n := range out {
+		state := "offline"
+		if n.Online {
+			state = "online"
+			if n.Power.Battery >= 0 {
+				if n.Power.AC {
+					state += fmt.Sprintf(", on power (battery %d%%)", n.Power.Battery)
+				} else {
+					state += fmt.Sprintf(", ON BATTERY %d%%", n.Power.Battery)
+				}
+			}
+			state += fmt.Sprintf(", %d chats (%d working)", n.Chats, n.Busy)
+		}
+		if n.Hub {
+			state += ", hub"
+		}
+		fmt.Printf("%s (%s): %s\n", n.Name, n.ID, state)
+		for _, l := range n.Launchers {
+			loc := "cloud"
+			if l.IsLocal() {
+				loc = "local"
+			}
+			fmt.Printf("  launcher %s: %s [%s]%s\n", l.Kind, l.Label, loc, map[bool]string{true: " model " + l.Model}[l.Model != ""])
+		}
+		for _, m := range n.Models {
+			for _, x := range m.Models {
+				fmt.Printf("  model %s on %s: %s%s\n", x.ID, m.Name, map[bool]string{true: "up", false: "down"}[m.Up], map[bool]string{true: ", " + x.State}[x.State != ""])
+			}
+		}
+	}
+}

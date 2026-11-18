@@ -187,7 +187,7 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		"os": runtime.GOOS, "proto": 2, "goblin": 1, "product": "goblin", "api": core.API,
 		// "goblin1" is the name the first app builds look for; keep it
 		"features": append(append([]string{}, core.Features...), "goblin1"),
-		"kinds":    kinds, "launchers": core.WithLocal(s.cfg.Live().Launchers), "roots": s.cfg.Live().Roots, "vigil": s.cfg.Live().Links["vigil"] != "",
+		"kinds":    kinds, "power": power(), "launchers": core.WithLocal(s.cfg.Live().Launchers), "roots": s.cfg.Live().Roots, "vigil": s.cfg.Live().Links["vigil"] != "",
 		"links": links,
 	})
 }
@@ -334,4 +334,10 @@ func PairLink(home string, cfg *core.Config, id *core.Identity, netID string) (s
 	p := map[string]any{"v": 1, "net": netID, "id": id.ID, "n": cfg.Name, "h": mesh.LocalAddrs(cfg), "c": id.Pin, "k": code}
 	b, _ := json.Marshal(p)
 	return "goblin://pair/" + base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// power: {"ac": on mains, "battery": percent or -1} (the orchestrator leaves laptops on battery alone).
+func power() map[string]any {
+	ac, b := core.Power()
+	return map[string]any{"ac": ac, "battery": b}
 }

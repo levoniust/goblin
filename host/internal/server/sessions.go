@@ -23,6 +23,7 @@ type Meta struct {
 	Cwd     string `json:"cwd"`
 	Name    string `json:"name"`
 	Created int64  `json:"created"`
+	By      string `json:"by,omitempty"` // the chat that started this one ("<host id>/<pane>"), e.g. the orchestrator
 }
 
 type metaStore struct {
@@ -107,7 +108,11 @@ func (s *Server) sessionView(w term.Window) map[string]any {
 	if pending != nil {
 		pend = pending
 	}
-	return map[string]any{"id": w.ID, "index": w.Index, "name": w.Name, "pane": w.Pane, "cwd": w.Cwd, "command": w.Command,
+	var by any
+	if ok && m.By != "" {
+		by = m.By
+	}
+	return map[string]any{"id": w.ID, "index": w.Index, "name": w.Name, "pane": w.Pane, "cwd": w.Cwd, "command": w.Command, "by": by,
 		"kind": kind, "model": nil, "status": status, "last": last, "activity": w.Activity, "updated": nil, "pending": pend,
 		"host": s.id.ID}
 }
@@ -188,9 +193,11 @@ func (s *Server) start(kind, cwd, name string, resume bool) (string, string, err
 
 func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Kind string `json:"kind"`
-		Cwd  string `json:"cwd"`
-		Name string `json:"name"`
+		Kind   string `json:"kind"`
+		Cwd    string `json:"cwd"`
+		Name   string `json:"name"`
+		By     string `json:"by"`     // who asked for it (a chat), shown by the app
+		Prompt string `json:"prompt"` // typed into the chat once its program is ready
 	}
 	if readBody(r, &in) != nil {
 		http.Error(w, "bad request", 400)
@@ -219,6 +226,17 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.lowerChat(pane)
+	if in.By != "" {
+		s.meta.mu.Lock()
+		m := s.meta.Live[pane]
+		m.By = core.CleanName(in.By)
+		s.meta.Live[pane] = m
+		s.meta.save()
+		s.meta.mu.Unlock()
+	}
+	if strings.TrimSpace(in.Prompt) != "" {
+		go s.typeWhenReady(pane, in.Prompt)
+	}
 	writeJSON(w, map[string]any{"id": wid, "pane": pane})
 }
 
@@ -382,3 +400,30 @@ func (s *Server) lowerChat(pane string) {
 
 // LowerAllChats: at startup, chats that were already running get the chat_priority too.
 func (s *Server) LowerAllChats() { s.lowerChat("") }
+
+// typeWhenReady types a new chat's first message once its program has drawn its screen and gone quiet (the screen
+// has text and has not changed for 3 s), then presses Enter separately (TUIs take long text as a paste).
+func (s *Server) typeWhenReady(pane, text string) {
+	last, same := "", 0
+	for i := 0; i < 120; i++ {
+		time.Sleep(time.Second)
+		lines, err := s.term.Snapshot(pane, 60)
+		if err != nil {
+			return // the chat is gone
+		}
+		cur := strings.TrimSpace(strings.Join(lines, "\n"))
+		if cur != "" && cur == last {
+			same++
+		} else {
+			same = 0
+		}
+		last = cur
+		if same >= 3 {
+			break
+		}
+	}
+	if s.term.SendKeys(pane, nil, text) == nil {
+		time.Sleep(700 * time.Millisecond)
+		s.term.SendKeys(pane, []string{"Enter"}, "")
+	}
+}
