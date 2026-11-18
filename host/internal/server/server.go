@@ -97,7 +97,7 @@ func (s *Server) routes() {
 		s.mesh.Dismiss(r.PathValue("id"))
 		writeJSON(w, map[string]any{"ok": true})
 	}))
-	mx.HandleFunc("GET /api/launchers", c(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.cfg.Live().Launchers) }))
+	mx.HandleFunc("GET /api/launchers", c(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, core.WithLocal(s.cfg.Live().Launchers)) }))
 	mx.HandleFunc("GET /api/sessions", c(s.listSessions))
 	mx.HandleFunc("POST /api/sessions", c(s.createSession))
 	mx.HandleFunc("POST /api/sessions/{sid}/rename", c(s.renameSession))
@@ -187,7 +187,7 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		"os": runtime.GOOS, "proto": 2, "goblin": 1, "product": "goblin", "api": core.API,
 		// "goblin1" is the name the first app builds look for; keep it
 		"features": append(append([]string{}, core.Features...), "goblin1"),
-		"kinds":    kinds, "launchers": s.cfg.Live().Launchers, "roots": s.cfg.Live().Roots, "vigil": s.cfg.Live().Links["vigil"] != "",
+		"kinds":    kinds, "launchers": core.WithLocal(s.cfg.Live().Launchers), "roots": s.cfg.Live().Roots, "vigil": s.cfg.Live().Links["vigil"] != "",
 		"links": links,
 	})
 }

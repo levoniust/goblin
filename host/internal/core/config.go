@@ -36,6 +36,30 @@ type Launcher struct {
 	Accent  int    `json:"accent" yaml:"accent"`                       // skin colour 1 or 2
 	Icon    string `json:"icon" yaml:"icon"`                           // cloud|chip|terminal|spark
 	Process string `json:"process,omitempty" yaml:"process,omitempty"` // text in a process command line that identifies this launcher
+	Model   string `json:"model,omitempty" yaml:"model,omitempty"`     // the model it uses (an id from /api/models), for the orchestrator
+	Local   *bool  `json:"local,omitempty" yaml:"local,omitempty"`     // runs on a local model; unset = guessed (IsLocal)
+}
+
+// IsLocal: the launcher runs on a local model (the orchestrator only uses these). Set `local:` in goblin.yaml to be
+// sure; unset, cloud Claude Code (command claude, icon cloud) counts as not local and everything else as local.
+func (l Launcher) IsLocal() bool {
+	if l.Local != nil {
+		return *l.Local
+	}
+	c := strings.Fields(strings.ToLower(strings.ReplaceAll(l.Command, `\`, "/")))
+	cloudClaude := len(c) > 0 && strings.TrimSuffix(filepath.Base(c[0]), ".exe") == "claude"
+	return !(cloudClaude || l.Icon == "cloud")
+}
+
+// WithLocal: the launchers with `local` filled in (what clients see).
+func WithLocal(ls []Launcher) []Launcher {
+	out := make([]Launcher, len(ls))
+	for i, l := range ls {
+		v := l.IsLocal()
+		l.Local = &v
+		out[i] = l
+	}
+	return out
 }
 
 // Config is goblin.yaml in the data dir (yamlconfig.go). Everything has a default, so an empty file works.

@@ -259,6 +259,8 @@ ui_port: {{y .UIPort}}
 #   command: program to run ("" = plain shell) resume:  command that continues the last chat after a reboot
 #   claude:  true for Claude Code              accent:  skin colour, 1 or 2
 #   icon:    cloud, chip, terminal or spark    process: text in the program's command line that identifies it
+#   model:   the model it uses (see Models)    local:   true when that model runs at home (the orchestrator only
+#            uses local launchers; unset = cloud Claude is not local, everything else is)
 # Commands may only use letters, digits, spaces and . _ / = : \ - (no quotes, pipes or ;).
 # A plain "shell" launcher is always added.
 launchers:{{list .Launchers}}
