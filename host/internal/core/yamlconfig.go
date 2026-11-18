@@ -132,6 +132,11 @@ func CheckConfig(b []byte) []string {
 	if c.NetTestURL != "" && !isWebURL(c.NetTestURL) {
 		add(lineOf("net_test_url", -1), "net_test_url: must start with http:// or https://")
 	}
+	for i, m := range c.Models {
+		if m.Name == "" || !isWebURL(m.URL) {
+			add(lineOf("models", -1), "models[%d]: needs a name and an http(s) url", i+1)
+		}
+	}
 	for k, v := range c.Links {
 		if !kindRE.MatchString(k) {
 			add(lineOf("links", -1), "links: name %q must be lowercase letters, digits, - or _", k)
@@ -220,6 +225,15 @@ tailscale: {{y .Tailscale}}
 # idle (only runs on spare time), normal. New chats get it; running chats when Goblin restarts.
 chat_priority: {{y .ChatPriority}}
 
+# Model servers besides the ones Goblin finds on this computer's usual ports (8080-8088, 11434), e.g. a box on the
+# home network. Example:
+#   models:
+#     - name: mirai
+#       url: http://192.168.1.30:8083
+{{if .Models}}models:
+{{range .Models}}  - name: {{y .Name}}
+    url: {{y .URL}}
+{{end}}{{end}}
 # Web pages Switchboard can show; "vigil" is the Vigil tab. Example:  vigil: http://192.168.1.20:30300
 links:{{list .Links}}
 

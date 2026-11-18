@@ -85,3 +85,19 @@ launchers:
 		}
 	}
 }
+
+func TestModelsRoundTrip(t *testing.T) {
+	home := t.TempDir()
+	c := &Config{Name: "x", Models: []ModelEndpoint{{Name: "mirai", URL: "http://192.168.1.30:8083"}}}
+	c.fill()
+	if err := c.Save(home); err != nil {
+		t.Fatal(err)
+	}
+	c2, err := LoadConfig(home)
+	if err != nil || len(c2.Models) != 1 || c2.Models[0].Name != "mirai" || c2.Models[0].URL != "http://192.168.1.30:8083" {
+		t.Fatalf("reload: %v %+v", err, c2.Models)
+	}
+	if p := CheckConfig([]byte("models:\n  - name: x\n    url: ftp://nope\n")); len(p) == 0 {
+		t.Fatal("bad model url accepted")
+	}
+}

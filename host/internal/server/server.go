@@ -41,6 +41,7 @@ type Server struct {
 	pairMu   sync.Mutex
 	pairFail []time.Time
 	alerts   *alertStore
+	models   modelCache
 }
 
 type ctxKey int
@@ -110,6 +111,7 @@ func (s *Server) routes() {
 	mx.HandleFunc("GET /api/events", c(s.ev.serve))
 	mx.HandleFunc("POST /api/upload", c(s.upload))
 	mx.HandleFunc("GET /api/file", c(s.file))
+	mx.HandleFunc("GET /api/models", c(s.listModels))
 	mx.HandleFunc("GET /api/alerts", c(s.listAlerts))
 	mx.HandleFunc("GET /api/alerts/{aid}", c(s.getAlert))
 	mx.HandleFunc("POST /api/alerts/{aid}/answer", c(s.answerAlert))

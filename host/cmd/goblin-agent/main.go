@@ -8,6 +8,7 @@
 //	goblin-agent list HOST                       chats on HOST (name or id) with their status
 //	goblin-agent alerts HOST                     HOST's recent alerts (newest first)
 //	goblin-agent launchers HOST                  what HOST can start
+//	goblin-agent models HOST                     HOST's local model servers and what they have loaded
 //	goblin-agent new HOST KIND [NAME] [CWD]      start a chat, prints its id
 //	goblin-agent type HOST CHAT TEXT...          type TEXT and press Enter
 //	goblin-agent keys HOST CHAT KEY...           press keys (Enter, Escape, Up, C-c, ...)
@@ -260,6 +261,29 @@ func main() {
 		}
 		for _, x := range al {
 			fmt.Printf("%v\t%v\t%v\t%v\t%v\t%.80v\n", x["id"], x["pane"], x["type"], x["state"], x["title"], x["body"])
+		}
+	case "models":
+		need(2)
+		var ms []struct {
+			Name, URL, Kind, Error string
+			Up                     bool
+			Models                 []struct {
+				ID, State, File string
+				Ctx             int
+			}
+		}
+		if err := call(findHost(a[1]), "GET", "/api/models", nil, &ms); err != nil {
+			die("%v", err)
+		}
+		for _, m := range ms {
+			st := "up"
+			if !m.Up {
+				st = "DOWN " + m.Error
+			}
+			fmt.Printf("%s\t%s\t%s\t%s\n", m.Name, m.URL, m.Kind, st)
+			for _, x := range m.Models {
+				fmt.Printf("  %s\t%s\tctx=%d\t%s\n", x.ID, x.State, x.Ctx, x.File)
+			}
 		}
 	case "launchers":
 		need(2)

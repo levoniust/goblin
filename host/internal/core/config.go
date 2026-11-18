@@ -22,7 +22,7 @@ const API = 1
 // changes meaning. New names are appended.
 var Features = []string{
 	"sessions", "keys", "screen", "term", "reader2", "fs", "launchers", "resume", "events",
-	"network", "approvals", "relay", "speedtest", "links", "linkproxy", "upload", "alerts", "status", "file",
+	"network", "approvals", "relay", "speedtest", "links", "linkproxy", "upload", "alerts", "status", "file", "models",
 }
 
 // Launcher is one entry of the "new chat" menu. Launchers are set per machine (the design rules).
@@ -58,6 +58,8 @@ type Config struct {
 	KeeperPort      int        `json:"keeper_port" yaml:"keeper_port"`
 	UIPort          int        `json:"ui_port" yaml:"ui_port"` // the local page (127.0.0.1 only)
 	Launchers       []Launcher `json:"launchers" yaml:"launchers"`
+	// Models: extra model servers to list besides the ones found on this computer's usual ports (e.g. a LAN box).
+	Models []ModelEndpoint `json:"models,omitempty" yaml:"models,omitempty"`
 	// Links: web pages the app can show, shared through /api/info (e.g. "vigil": "http://192.168.1.20:30300").
 	Links map[string]string `json:"links,omitempty" yaml:"links,omitempty"`
 
@@ -211,4 +213,10 @@ func WriteJSON(path string, v any) error {
 		return err
 	}
 	return WritePrivate(path, b)
+}
+
+// ModelEndpoint is a model server listed in goblin.yaml (local models only: this computer or the home network).
+type ModelEndpoint struct {
+	Name string `json:"name" yaml:"name"`
+	URL  string `json:"url" yaml:"url"`
 }
