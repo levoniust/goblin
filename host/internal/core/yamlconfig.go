@@ -261,6 +261,7 @@ ui_port: {{y .UIPort}}
 #   icon:    cloud, chip, terminal or spark    process: text in the program's command line that identifies it
 #   model:   the model it uses (see Models)    local:   true when that model runs at home (the orchestrator only
 #            uses local launchers; unset = cloud Claude is not local, everything else is)
+#   orchestrator: true for the one launcher that runs the orchestrator (Switchboard's pinned "Goblin" chat)
 # Commands may only use letters, digits, spaces and . _ / = : \ - (no quotes, pipes or ;).
 # A plain "shell" launcher is always added.
 launchers:{{list .Launchers}}

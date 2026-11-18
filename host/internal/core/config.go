@@ -38,6 +38,8 @@ type Launcher struct {
 	Process string `json:"process,omitempty" yaml:"process,omitempty"` // text in a process command line that identifies this launcher
 	Model   string `json:"model,omitempty" yaml:"model,omitempty"`     // the model it uses (an id from /api/models), for the orchestrator
 	Local   *bool  `json:"local,omitempty" yaml:"local,omitempty"`     // runs on a local model; unset = guessed (IsLocal)
+	// Orchestrator: this launcher is the network's orchestrator (Switchboard's pinned "Goblin" chat starts it).
+	Orchestrator bool `json:"orchestrator,omitempty" yaml:"orchestrator,omitempty"`
 }
 
 // IsLocal: the launcher runs on a local model (the orchestrator only uses these). Set `local:` in goblin.yaml to be
