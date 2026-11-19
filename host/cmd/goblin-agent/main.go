@@ -16,6 +16,9 @@
 //	goblin-agent wait HOST CHAT [SECONDS]        until the chat stops working (done, permission, question, ended);
 //	                                             prints the status and its last message (default 1800 s)
 //	goblin-agent last HOST CHAT                  the chat's last message (its newest alert)
+//	goblin-agent ask [HOST/]MODEL "question" [--system TEXT]
+//	                                             ask any model on the network directly (no chat): finds the
+//	                                             computer that has it (loaded first) and prints the answer
 //	--local-only (or GOBLIN_LOCAL_ONLY=1)        never start a launcher that is not on a local model
 //	goblin-agent type HOST CHAT TEXT...          type TEXT and press Enter
 //	goblin-agent keys HOST CHAT KEY...           press keys (Enter, Escape, Up, C-c, ...)
@@ -103,6 +106,10 @@ func answers(h *hostRef) bool {
 
 // call: a signed request for host h, directly when it answers, else through the local host's relay.
 func call(h *hostRef, method, path string, body, out any) error {
+	return callT(h, method, path, body, out, 60*time.Second)
+}
+
+func callT(h *hostRef, method, path string, body, out any, timeout time.Duration) error {
 	if h.addr == "" {
 		answers(h)
 	}
@@ -121,7 +128,7 @@ func call(h *hostRef, method, path string, body, out any) error {
 	}
 	req, _ := http.NewRequest(method, "https://"+addr+u, rd)
 	req.Header.Set(core.AuthHeader, id.SignRequest(h.ID, method, path))
-	resp, err := pinned(pin, 60*time.Second).Do(req)
+	resp, err := pinned(pin, timeout).Do(req)
 	if err != nil {
 		return err
 	}
@@ -219,9 +226,16 @@ func findHost(q string) *hostRef {
 var localOnly = os.Getenv("GOBLIN_LOCAL_ONLY") == "1"
 
 // flags pulls --local-only and --prompt TEXT out of the arguments (they may come anywhere).
+var system string
+
 func flags(in []string) (args []string, prompt string, asJSON bool) {
 	for i := 0; i < len(in); i++ {
 		switch in[i] {
+		case "--system":
+			if i+1 < len(in) {
+				system = in[i+1]
+				i++
+			}
 		case "--local-only":
 			localOnly = true
 		case "--json":
@@ -291,6 +305,9 @@ func main() {
 		}
 	case "nodes":
 		nodes(asJSON)
+	case "ask":
+		need(3)
+		ask(a[1], strings.Join(a[2:], " "))
 	case "wait":
 		need(3)
 		secs := 1800
@@ -597,4 +614,83 @@ func nodes(asJSON bool) {
 			}
 		}
 	}
+}
+
+// ask sends one question to a model anywhere on the network, through that computer's Goblin (/api/llm).
+func ask(model, question string) {
+	wantHost := ""
+	if i := strings.Index(model, "/"); i > 0 {
+		wantHost, model = model[:i], model[i+1:]
+	}
+	type cand struct {
+		h      hostRef
+		server string
+		id     string
+		score  int
+	}
+	var best *cand
+	for _, h := range network().Hosts {
+		if !h.Online || (wantHost != "" && !strings.EqualFold(h.Name, wantHost) && h.ID != wantHost) {
+			continue
+		}
+		r := h.hostRef
+		var ms []struct {
+			Name   string
+			Up     bool
+			Models []struct{ ID, State string }
+		}
+		if call(&r, "GET", "/api/models", nil, &ms) != nil {
+			continue
+		}
+		for _, m := range ms {
+			for _, x := range m.Models {
+				score := 0
+				switch {
+				case strings.EqualFold(x.ID, model):
+					score = 100
+				case strings.Contains(strings.ToLower(x.ID), strings.ToLower(model)):
+					score = 50
+				default:
+					continue
+				}
+				if !m.Up {
+					score -= 40 // stopped: only if nothing else has it
+				} else if x.State == "loaded" || x.State == "" {
+					score += 10
+				}
+				if best == nil || score > best.score {
+					best = &cand{r, m.Name, x.ID, score}
+				}
+			}
+		}
+	}
+	if best == nil {
+		die("no model matching %q on the network (goblin-agent nodes)", model)
+	}
+	msgs := []map[string]string{}
+	if system != "" {
+		msgs = append(msgs, map[string]string{"role": "system", "content": system})
+	}
+	msgs = append(msgs, map[string]string{"role": "user", "content": question})
+	var out struct {
+		Choices []struct {
+			Message struct {
+				Content          string `json:"content"`
+				ReasoningContent string `json:"reasoning_content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	fmt.Fprintf(os.Stderr, "(asking %s on %s)\n", best.id, best.h.Name)
+	if err := callT(&best.h, "POST", "/api/llm/"+url.PathEscape(best.server)+"/v1/chat/completions",
+		map[string]any{"model": best.id, "messages": msgs, "stream": false}, &out, 15*time.Minute); err != nil {
+		die("%s on %s: %v", best.id, best.h.Name, err)
+	}
+	if len(out.Choices) == 0 {
+		die("no answer")
+	}
+	c := out.Choices[0].Message
+	if strings.TrimSpace(c.Content) == "" {
+		c.Content = c.ReasoningContent
+	}
+	fmt.Println(strings.TrimSpace(c.Content))
 }

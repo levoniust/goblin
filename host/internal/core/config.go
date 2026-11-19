@@ -22,7 +22,7 @@ const API = 1
 // changes meaning. New names are appended.
 var Features = []string{
 	"sessions", "keys", "screen", "term", "reader2", "fs", "launchers", "resume", "events",
-	"network", "approvals", "relay", "speedtest", "links", "linkproxy", "upload", "alerts", "status", "file", "models",
+	"network", "approvals", "relay", "speedtest", "links", "linkproxy", "upload", "alerts", "status", "file", "models", "llm",
 }
 
 // Launcher is one entry of the "new chat" menu. Launchers are set per machine (the design rules).
@@ -245,4 +245,7 @@ func WriteJSON(path string, v any) error {
 type ModelEndpoint struct {
 	Name string `json:"name" yaml:"name"`
 	URL  string `json:"url" yaml:"url"`
+	// Start: command that starts the server when a request comes and it is not running (e.g. a laptop's router
+	// that stops when idle). Same characters as launcher commands (no quotes, pipes or ;).
+	Start string `json:"start,omitempty" yaml:"start,omitempty"`
 }

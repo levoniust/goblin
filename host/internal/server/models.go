@@ -40,6 +40,7 @@ type modelCache struct {
 	mu   sync.Mutex
 	at   time.Time
 	list []ModelServer
+	seen map[string]ModelServer // url -> last time it was up: a server that stops when idle still shows its models
 }
 
 func (s *Server) modelServers(ctx context.Context) []ModelServer {
@@ -78,8 +79,22 @@ func (s *Server) modelServers(ctx context.Context) []ModelServer {
 	}
 	wg.Wait()
 	list := []ModelServer{}
+	if s.models.seen == nil {
+		s.models.seen = map[string]ModelServer{}
+	}
 	for i, m := range out {
-		if m.Up || eps[i].name != "" { // listed servers show even when down; auto-found ones only when up
+		if m.Up {
+			s.models.seen[m.URL] = m
+		} else if old, ok := s.models.seen[m.URL]; ok {
+			// was up before (e.g. a router that stops when idle): keep its name and models, marked stopped
+			old.Up, old.Error = false, m.Error
+			old.Models = append([]ModelInfo(nil), old.Models...)
+			for j := range old.Models {
+				old.Models[j].State = "stopped"
+			}
+			m = old
+		}
+		if m.Up || eps[i].name != "" || len(m.Models) > 0 { // auto-found ones only once seen up
 			list = append(list, m)
 		}
 	}

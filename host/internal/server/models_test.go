@@ -2,6 +2,10 @@ package server
 
 import (
 	"context"
+	"strings"
+	"time"
+
+	"github.com/levoniust/goblin/host/internal/core"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -42,5 +46,31 @@ func TestProbeModels(t *testing.T) {
 	dead.Close()
 	if m := probeModels(ctx, "gone", dead.URL); m.Up || m.Error == "" || !m.Local {
 		t.Fatalf("dead: %+v", m)
+	}
+}
+
+func TestLLMProxy(t *testing.T) {
+	up := fake(map[string]string{"/v1/models": `{"data":[{"id":"m1"}]}`, "/v1/chat/completions": `{"choices":[{"message":{"content":"pong"}}]}`})
+	defer up.Close()
+	s := &Server{cfg: &core.Config{}}
+	s.models.list, s.models.at = []ModelServer{{Name: "box", URL: up.URL, Up: true}, {Name: "off", URL: "http://127.0.0.1:1"}}, time.Now()
+	call := func(server, rest string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/api/llm/"+server+"/"+rest, strings.NewReader(`{"model":"m1"}`))
+		r.SetPathValue("server", server)
+		r.SetPathValue("rest", rest)
+		s.llmProxy(w, r)
+		return w
+	}
+	if w := call("box", "v1/chat/completions"); w.Code != 200 || !strings.Contains(w.Body.String(), "pong") {
+		t.Fatalf("proxy: %d %s", w.Code, w.Body)
+	}
+	for _, c := range []struct {
+		server, rest string
+		code         int
+	}{{"box", "props", 400}, {"box", "v1/../props", 400}, {"nope", "v1/models", 404}, {"off", "v1/models", 503}} {
+		if w := call(c.server, c.rest); w.Code != c.code {
+			t.Errorf("%s/%s: %d, want %d", c.server, c.rest, w.Code, c.code)
+		}
 	}
 }

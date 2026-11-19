@@ -136,6 +136,9 @@ func CheckConfig(b []byte) []string {
 		if m.Name == "" || !isWebURL(m.URL) {
 			add(lineOf("models", -1), "models[%d]: needs a name and an http(s) url", i+1)
 		}
+		if !cmdRE.MatchString(m.Start) {
+			add(lineOf("models", -1), "models[%d] (%s): start may only use letters, digits, spaces and . _ / = : \\ -", i+1, m.Name)
+		}
 	}
 	for k, v := range c.Links {
 		if !kindRE.MatchString(k) {
@@ -230,10 +233,12 @@ chat_priority: {{y .ChatPriority}}
 #   models:
 #     - name: mirai
 #       url: http://192.168.1.30:8083
+#   start: a command that starts a server that is not running when a request comes (e.g. a laptop's router)
 {{if .Models}}models:
 {{range .Models}}  - name: {{y .Name}}
     url: {{y .URL}}
-{{end}}{{end}}
+{{if .Start}}    start: {{y .Start}}
+{{end}}{{end}}{{end}}
 # Web pages Switchboard can show; "vigil" is the Vigil tab. Example:  vigil: http://192.168.1.20:30300
 links:{{list .Links}}
 
