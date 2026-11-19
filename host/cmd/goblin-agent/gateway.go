@@ -1,0 +1,182 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/levoniust/goblin/host/internal/core"
+)
+
+// A local OpenAI-compatible gateway to every model on the Goblin network (Tim 2026-11-18: the orchestrator uses any
+// model on the network, nothing hard-coded). Model ids are "<Host>:<model>"; requests go through that computer's
+// Goblin (/api/llm), relayed when needed, streamed back.
+
+type netModel struct {
+	ID     string // Host:model
+	host   hostRef
+	server string
+	model  string
+	up     bool
+}
+
+func networkModels() []netModel {
+	var out []netModel
+	for _, h := range network().Hosts {
+		if !h.Online {
+			continue
+		}
+		r := h.hostRef
+		var ms []struct {
+			Name   string
+			Up     bool
+			Models []struct{ ID string }
+		}
+		if call(&r, "GET", "/api/models", nil, &ms) != nil {
+			continue
+		}
+		for _, m := range ms {
+			for _, x := range m.Models {
+				out = append(out, netModel{ID: h.Name + ":" + x.ID, host: r, server: m.Name, model: x.ID, up: m.Up})
+			}
+		}
+	}
+	return out
+}
+
+func gatewayHandler() http.Handler {
+	mx := http.NewServeMux()
+	mx.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
+		var data []map[string]any
+		for _, m := range networkModels() {
+			data = append(data, map[string]any{"id": m.ID, "object": "model", "owned_by": "goblin"})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": data})
+	})
+	mx.HandleFunc("POST /v1/{rest...}", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 32<<20))
+		var req map[string]any
+		if json.Unmarshal(body, &req) != nil {
+			http.Error(w, "bad json", 400)
+			return
+		}
+		want, _ := req["model"].(string)
+		var target *netModel
+		for _, m := range networkModels() {
+			if strings.EqualFold(m.ID, want) || (!strings.Contains(want, ":") && strings.EqualFold(m.model, want)) {
+				mm := m
+				if target == nil || (mm.up && !target.up) {
+					target = &mm
+				}
+			}
+		}
+		if target == nil {
+			http.Error(w, "no model "+want+" on the Goblin network", 404)
+			return
+		}
+		req["model"] = target.model
+		body, _ = json.Marshal(req)
+		resp, err := rawCall(&target.host, "POST", "/api/llm/"+url.PathEscape(target.server)+"/v1/"+r.PathValue("rest"), body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		for _, k := range []string{"Content-Type", "Cache-Control"} {
+			if v := resp.Header.Get(k); v != "" {
+				w.Header().Set(k, v)
+			}
+		}
+		w.WriteHeader(resp.StatusCode)
+		buf := make([]byte, 16<<10)
+		f, _ := w.(http.Flusher)
+		for {
+			n, err := resp.Body.Read(buf)
+			if n > 0 {
+				w.Write(buf[:n])
+				if f != nil {
+					f.Flush()
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	})
+	return mx
+}
+
+// rawCall: a signed request whose response is streamed by the caller (no timeout: answers can take minutes).
+func rawCall(h *hostRef, method, path string, body []byte) (*http.Response, error) {
+	if h.addr == "" {
+		answers(h)
+	}
+	addr, pin, u := h.addr, h.Pin, path
+	if addr == "" {
+		l := st.Local
+		if !answers(&l) {
+			return nil, fmt.Errorf("%s does not answer, nor does %s (the relay)", h.Name, l.Name)
+		}
+		addr, pin, u = l.addr, l.Pin, "/relay/"+h.ID+path
+	}
+	req, _ := http.NewRequest(method, "https://"+addr+u, bytes.NewReader(body))
+	req.Header.Set(core.AuthHeader, id.SignRequest(h.ID, method, path))
+	req.Header.Set("Content-Type", "application/json")
+	return pinned(pin, 0).Do(req)
+}
+
+// gateway: serve the network's models on 127.0.0.1:PORT until killed.
+func gateway(port int) {
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		die("%v", err)
+	}
+	fmt.Fprintf(os.Stderr, "goblin model gateway on http://%s/v1\n", ln.Addr())
+	http.Serve(ln, gatewayHandler())
+}
+
+// orchestrate: the orchestrator launcher. Starts the gateway, writes DIR/kilo.json so Kilo's /model lists every model
+// on the network, then runs Kilo in DIR (local only) and exits with it.
+func orchestrate(dir string, kiloArgs []string) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		die("%v", err)
+	}
+	go http.Serve(ln, gatewayHandler())
+	models := map[string]any{}
+	for _, m := range networkModels() {
+		models[m.ID] = map[string]any{"name": m.ID}
+	}
+	cfg := map[string]any{
+		"$schema": "https://app.kilo.ai/config.json",
+		"provider": map[string]any{"goblin": map[string]any{
+			"npm":     "@ai-sdk/openai-compatible",
+			"name":    "Goblin network (local models)",
+			"options": map[string]any{"baseURL": "http://" + ln.Addr().String() + "/v1", "apiKey": "local", "timeout": false},
+			"models":  models,
+		}},
+	}
+	b, _ := json.MarshalIndent(cfg, "", "  ")
+	if err := os.WriteFile(filepath.Join(dir, "kilo.json"), b, 0o644); err != nil {
+		die("%v", err)
+	}
+	k := exec.Command("kilo", append(kiloArgs, dir)...)
+	k.Dir = dir
+	k.Stdin, k.Stdout, k.Stderr = os.Stdin, os.Stdout, os.Stderr
+	k.Env = append(os.Environ(), "GOBLIN_LOCAL_ONLY=1")
+	start := time.Now()
+	err = k.Run()
+	if err != nil && time.Since(start) < 5*time.Second {
+		die("kilo: %v", err)
+	}
+}

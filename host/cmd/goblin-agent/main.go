@@ -19,6 +19,10 @@
 //	goblin-agent ask [HOST/]MODEL "question" [--system TEXT]
 //	                                             ask any model on the network directly (no chat): finds the
 //	                                             computer that has it (loaded first) and prints the answer
+//	goblin-agent gateway [PORT]                  an OpenAI-compatible endpoint on 127.0.0.1:PORT (default 8209) for every
+//	                                             model on the network, ids "Host:model"
+//	goblin-agent orchestrate DIR [KILO ARGS]     the orchestrator launcher: gateway + DIR/kilo.json listing every network
+//	                                             model + Kilo in DIR (local only)
 //	--local-only (or GOBLIN_LOCAL_ONLY=1)        never start a launcher that is not on a local model
 //	goblin-agent type HOST CHAT TEXT...          type TEXT and press Enter
 //	goblin-agent keys HOST CHAT KEY...           press keys (Enter, Escape, Up, C-c, ...)
@@ -305,6 +309,15 @@ func main() {
 		}
 	case "nodes":
 		nodes(asJSON)
+	case "gateway":
+		port := 8209
+		if len(a) > 1 {
+			fmt.Sscan(a[1], &port)
+		}
+		gateway(port)
+	case "orchestrate":
+		need(2)
+		orchestrate(a[1], a[2:])
 	case "ask":
 		need(3)
 		ask(a[1], strings.Join(a[2:], " "))
