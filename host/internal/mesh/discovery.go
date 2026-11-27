@@ -323,7 +323,9 @@ func (m *Mesh) tailscaleLoop(ctx context.Context) {
 	}
 	for {
 		c, cancel := context.WithTimeout(ctx, 10*time.Second)
-		out, err := exec.CommandContext(c, "tailscale", "status", "--json").Output()
+		cmd := exec.CommandContext(c, "tailscale", "status", "--json")
+		quiet(cmd)
+		out, err := cmd.Output()
 		cancel()
 		if err == nil {
 			var st tsStatus
