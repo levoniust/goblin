@@ -43,6 +43,7 @@ type Server struct {
 	alerts   *alertStore
 	models   modelCache
 	startMu  sync.Mutex // one model-server start at a time
+	load     loadState
 }
 
 type ctxKey int
@@ -113,6 +114,8 @@ func (s *Server) routes() {
 	mx.HandleFunc("POST /api/upload", c(s.upload))
 	mx.HandleFunc("GET /api/file", c(s.file))
 	mx.HandleFunc("GET /api/models", c(s.listModels))
+	mx.HandleFunc("GET /api/load", c(s.getLoad))
+	mx.HandleFunc("POST /api/load/accepting", c(s.postAccepting))
 	mx.HandleFunc("/api/llm/{server}/{rest...}", c(s.llmProxy))
 	mx.HandleFunc("GET /api/alerts", c(s.listAlerts))
 	mx.HandleFunc("GET /api/alerts/{aid}", c(s.getAlert))

@@ -81,7 +81,7 @@ a { color: var(--accent); }
     <div class="row"><button class="sec" id="testBtn">Run a hub test</button><span class="muted" id="testMsg"></span></div></div>
   <div class="card"><h2>Phones and apps</h2>
     <div class="tablewrap"><table><thead><tr><th>Name</th><th>Last seen</th><th></th></tr></thead><tbody id="clients"></tbody></table></div></div>
-  <div class="card"><h2>Models</h2><div id="models"></div><p class="muted">Model servers on this computer's usual ports, plus <code>models:</code> in Settings.</p></div>
+  <div class="card"><h2>Models</h2><div class="row"><span id="routeState"></span><button class="sec" id="routeBtn"></button></div><div id="gpus" class="muted"></div><div id="models"></div><p class="muted">Model servers on this computer's usual ports, plus <code>models:</code> in Settings.</p></div>
 </section>
 <section id="chats">
   <div class="card"><h2>Chats on this computer</h2>
@@ -175,9 +175,15 @@ function render() {
     tr.append(el('td', c.name), el('td', c.label || c.kind || c.command || ''), el('td', c.cwd || '', 'muted'), el('td', ago((c.activity || 0) * (c.activity < 1e11 ? 1000 : 1)))); return tr;
   }) : [(() => { const tr = el('tr'); tr.append(el('td', 'No chats. Start one from Switchboard.', 'muted')); return tr; })()]));
   $('launchers').replaceChildren(...s.launchers.map((l) => { const p = el('div'); p.append(el('b', l.label), ' ', el('code', l.command || '(shell)'), ' ', el('span', l.local ? 'local' : 'cloud')); if (l.model) p.append(' · ', el('span', l.model)); return p; }));
+  const ld = s.load || { accepting: true, gpus: [], servers: [] };
+  $('routeState').replaceChildren(el('span', ld.accepting ? 'takes routed work' : 'routed work paused', 'pill ' + (ld.accepting ? 'ok' : 'bad')));
+  $('routeBtn').textContent = ld.accepting ? 'Pause routed work' : 'Take routed work again';
+  $('routeBtn').onclick = async () => { try { await api('accepting', { on: !ld.accepting }); refresh(); } catch (e) { $('routeBtn').textContent = e.message; } };
+  $('gpus').textContent = (ld.gpus || []).map((g) => `${g.name}: ${g.util}% busy, ${(g.mem_used / 1024).toFixed(1)} of ${(g.mem_total / 1024).toFixed(1)} GB`).join(' · ');
   $('models').replaceChildren(...(s.models.length ? s.models.map((m) => {
-    const p = el('div');
+    const p = el('div'); const sl = (ld.servers || []).find((x) => x.name === m.name);
     p.append(el('b', m.name), ' ', el('code', m.url), ' ', el('span', m.up ? (m.kind || 'up') : 'down'));
+    if (sl && m.up) p.append(' · ', el('span', sl.busy ? `${sl.busy} running` + (sl.slots ? ` of ${sl.slots}` : '') : 'idle'));
     for (const x of m.models) { const q = el('div'); q.append('· ', el('span', x.id), ' ', el('span', [x.state, x.ctx ? (x.ctx / 1024 | 0) + 'K ctx' : ''].filter(Boolean).join(', '))); p.append(q); }
     return p;
   }) : [el('span', 'No model server found on this computer.')]));

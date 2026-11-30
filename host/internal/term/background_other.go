@@ -15,3 +15,6 @@ func Background(c *exec.Cmd) {
 		c.Path = p
 	}
 }
+
+// Quiet: a short helper command (e.g. nvidia-smi); nothing to hide outside Windows.
+func Quiet(c *exec.Cmd) {}

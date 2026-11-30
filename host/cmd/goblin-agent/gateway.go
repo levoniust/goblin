@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,44 +20,40 @@ import (
 // model on the network, nothing hard-coded). Model ids are "<Host>:<model>"; requests go through that computer's
 // Goblin (/api/llm), relayed when needed, streamed back.
 
-type netModel struct {
-	ID     string // Host:model
-	host   hostRef
-	server string
-	model  string
-	up     bool
-}
-
-func networkModels() []netModel {
-	var out []netModel
-	for _, h := range network().Hosts {
-		if !h.Online {
-			continue
-		}
-		r := h.hostRef
-		var ms []struct {
-			Name   string
-			Up     bool
-			Models []struct{ ID string }
-		}
-		if call(&r, "GET", "/api/models", nil, &ms) != nil {
-			continue
-		}
-		for _, m := range ms {
-			for _, x := range m.Models {
-				out = append(out, netModel{ID: h.Name + ":" + x.ID, host: r, server: m.Name, model: x.ID, up: m.Up})
+// gatewayModels: the ids the gateway offers: "Host:model" for one computer, plus each bare model name, which goes
+// to the best computer that has it (route.go).
+func gatewayModels() []string {
+	var ids []string
+	seen := map[string]bool{}
+	for _, c := range survey() {
+		for _, id := range []string{c.Host + ":" + c.Model, c.Model} {
+			if !seen[strings.ToLower(id)] {
+				seen[strings.ToLower(id)] = true
+				ids = append(ids, id)
 			}
 		}
 	}
-	return out
+	return ids
+}
+
+// splitPin: "Host:model" → ("Host", "model") when Host is a computer on the network; otherwise ("", want).
+func splitPin(all []candidate, want string) (string, string) {
+	if i := strings.Index(want, ":"); i > 0 {
+		for _, c := range all {
+			if strings.EqualFold(c.Host, want[:i]) {
+				return c.Host, want[i+1:]
+			}
+		}
+	}
+	return "", want
 }
 
 func gatewayHandler() http.Handler {
 	mx := http.NewServeMux()
 	mx.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
-		var data []map[string]any
-		for _, m := range networkModels() {
-			data = append(data, map[string]any{"id": m.ID, "object": "model", "owned_by": "goblin"})
+		data := []map[string]any{}
+		for _, id := range gatewayModels() {
+			data = append(data, map[string]any{"id": id, "object": "model", "owned_by": "goblin"})
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": data})
@@ -71,22 +66,18 @@ func gatewayHandler() http.Handler {
 			return
 		}
 		want, _ := req["model"].(string)
-		var target *netModel
-		for _, m := range networkModels() {
-			if strings.EqualFold(m.ID, want) || (!strings.Contains(want, ":") && strings.EqualFold(m.model, want)) {
-				mm := m
-				if target == nil || (mm.up && !target.up) {
-					target = &mm
-				}
-			}
-		}
-		if target == nil {
-			http.Error(w, "no model "+want+" on the Goblin network", 404)
+		all := survey()
+		pin, model := splitPin(all, want)
+		cs, skipped := route(all, model, pin, false)
+		if len(cs) == 0 {
+			http.Error(w, noRoute(want, skipped).Error(), 404)
 			return
 		}
-		req["model"] = target.model
-		body, _ = json.Marshal(req)
-		resp, err := rawCall(&target.host, "POST", "/api/llm/"+url.PathEscape(target.server)+"/v1/"+r.PathValue("rest"), body)
+		resp, used, err := tryRoute(cs, r.PathValue("rest"), func(c candidate) []byte {
+			req["model"] = c.Model
+			b, _ := json.Marshal(req)
+			return b
+		}, nil)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
@@ -97,6 +88,7 @@ func gatewayHandler() http.Handler {
 				w.Header().Set(k, v)
 			}
 		}
+		w.Header().Set("X-Goblin-Host", used.Host)
 		w.WriteHeader(resp.StatusCode)
 		buf := make([]byte, 16<<10)
 		f, _ := w.(http.Flusher)
@@ -154,8 +146,12 @@ func orchestrate(dir string, kiloArgs []string) {
 	}
 	go http.Serve(ln, gatewayHandler())
 	models := map[string]any{}
-	for _, m := range networkModels() {
-		models[m.ID] = map[string]any{"name": m.ID}
+	for _, id := range gatewayModels() {
+		name := id
+		if !strings.Contains(id, ":") {
+			name = id + " (best computer)"
+		}
+		models[id] = map[string]any{"name": name}
 	}
 	cfg := map[string]any{
 		"$schema": "https://app.kilo.ai/config.json",

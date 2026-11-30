@@ -321,6 +321,17 @@ func main() {
 	case "ask":
 		need(3)
 		ask(a[1], strings.Join(a[2:], " "))
+	case "route":
+		need(2)
+		showRoute(a[1], asJSON)
+	case "pause", "resume":
+		need(2)
+		h := findHost(a[1])
+		var out struct{ Accepting bool }
+		if err := call(h, "POST", "/api/load/accepting", map[string]any{"on": a[0] == "resume"}, &out); err != nil {
+			die("%s: %v", h.Name, err)
+		}
+		fmt.Printf("%s: %s\n", h.Name, map[bool]string{true: "takes routed model work", false: "routed model work paused (asking it by name still works)"}[out.Accepting])
 	case "wait":
 		need(3)
 		secs := 1800
@@ -440,7 +451,7 @@ func main() {
 	}
 }
 
-const usage = `usage: goblin-agent pair [NAME] | hosts | list HOST | launchers HOST | new HOST KIND [NAME] [CWD] | type HOST CHAT TEXT | keys HOST CHAT KEY... | screen HOST CHAT [LINES] | stop HOST CHAT
+const usage = `usage: goblin-agent pair [NAME] | hosts | list HOST | launchers HOST | new HOST KIND [NAME] [CWD] | type HOST CHAT TEXT | keys HOST CHAT KEY... | screen HOST CHAT [LINES] | stop HOST CHAT | nodes [--json] | models HOST | ask [HOST/]MODEL TEXT | route [HOST/]MODEL [--json] | pause HOST | resume HOST | gateway [PORT] | orchestrate DIR
 
 `
 
@@ -548,8 +559,9 @@ type nodeInfo struct {
 			Ctx       int
 		}
 	} `json:"models"`
-	Busy  int `json:"busy"`
-	Chats int `json:"chats"`
+	Busy  int       `json:"busy"`
+	Chats int       `json:"chats"`
+	Load  *nodeLoad `json:"load,omitempty"` // model servers' load, GPUs, routed work on/off (nodes 0.3+)
 }
 
 // nodes: what every computer can do right now (the orchestrator's planning input).
@@ -578,6 +590,12 @@ func nodes(asJSON bool) {
 				for _, f := range info.Features {
 					if f == "models" {
 						call(&r, "GET", "/api/models", nil, &n.Models)
+					}
+					if f == "load" {
+						var ld nodeLoad
+						if call(&r, "GET", "/api/load", nil, &ld) == nil {
+							n.Load = &ld
+						}
 					}
 				}
 			}
@@ -613,7 +631,15 @@ func nodes(asJSON bool) {
 		if n.Hub {
 			state += ", hub"
 		}
+		if n.Load != nil && !n.Load.Accepting {
+			state += ", ROUTED WORK PAUSED"
+		}
 		fmt.Printf("%s (%s): %s\n", n.Name, n.ID, state)
+		if n.Load != nil {
+			for _, g := range n.Load.GPUs {
+				fmt.Printf("  gpu %s: %d%% busy, %.1f of %.1f GB used\n", g.Name, g.Util, float64(g.MemUsed)/1024, float64(g.MemTot)/1024)
+			}
+		}
 		for _, l := range n.Launchers {
 			loc := "cloud"
 			if l.IsLocal() {
@@ -623,68 +649,51 @@ func nodes(asJSON bool) {
 		}
 		for _, m := range n.Models {
 			for _, x := range m.Models {
-				fmt.Printf("  model %s on %s: %s%s\n", x.ID, m.Name, map[bool]string{true: "up", false: "down"}[m.Up], map[bool]string{true: ", " + x.State}[x.State != ""])
+				busy := ""
+				if n.Load != nil && m.Up {
+					for _, s := range n.Load.Servers {
+						if s.Name == m.Name {
+							busy = fmt.Sprintf(", %d running", s.Busy)
+							if s.Slots > 0 {
+								busy += fmt.Sprintf(" of %d", s.Slots)
+							}
+						}
+					}
+				}
+				fmt.Printf("  model %s on %s: %s%s%s\n", x.ID, m.Name, map[bool]string{true: "up", false: "down"}[m.Up], map[bool]string{true: ", " + x.State}[x.State != ""], busy)
 			}
 		}
 	}
 }
 
-// ask sends one question to a model anywhere on the network, through that computer's Goblin (/api/llm).
+// ask sends one question to a model anywhere on the network, through that computer's Goblin (/api/llm): the best
+// computer that has it (route.go), the next one if that fails. "HOST/model" asks that computer only.
 func ask(model, question string) {
-	wantHost := ""
+	pin := ""
 	if i := strings.Index(model, "/"); i > 0 {
-		wantHost, model = model[:i], model[i+1:]
+		pin, model = model[:i], model[i+1:]
 	}
-	type cand struct {
-		h      hostRef
-		server string
-		id     string
-		score  int
-	}
-	var best *cand
-	for _, h := range network().Hosts {
-		if !h.Online || (wantHost != "" && !strings.EqualFold(h.Name, wantHost) && h.ID != wantHost) {
-			continue
-		}
-		r := h.hostRef
-		var ms []struct {
-			Name   string
-			Up     bool
-			Models []struct{ ID, State string }
-		}
-		if call(&r, "GET", "/api/models", nil, &ms) != nil {
-			continue
-		}
-		for _, m := range ms {
-			for _, x := range m.Models {
-				score := 0
-				switch {
-				case strings.EqualFold(x.ID, model):
-					score = 100
-				case strings.Contains(strings.ToLower(x.ID), strings.ToLower(model)):
-					score = 50
-				default:
-					continue
-				}
-				if !m.Up {
-					score -= 40 // stopped: only if nothing else has it
-				} else if x.State == "loaded" || x.State == "" {
-					score += 10
-				}
-				if best == nil || score > best.score {
-					best = &cand{r, m.Name, x.ID, score}
-				}
-			}
-		}
-	}
-	if best == nil {
-		die("no model matching %q on the network (goblin-agent nodes)", model)
+	cs, skipped := route(survey(), model, pin, true)
+	if len(cs) == 0 {
+		die("%v (goblin-agent nodes)", noRoute(model, skipped))
 	}
 	msgs := []map[string]string{}
 	if system != "" {
 		msgs = append(msgs, map[string]string{"role": "system", "content": system})
 	}
 	msgs = append(msgs, map[string]string{"role": "user", "content": question})
+	resp, used, err := tryRoute(cs, "chat/completions", func(c candidate) []byte {
+		b, _ := json.Marshal(map[string]any{"model": c.Model, "messages": msgs, "stream": false})
+		return b
+	}, func(c candidate) { fmt.Fprintf(os.Stderr, "(asking %s on %s, server %s)\n", c.Model, c.Host, c.Server) })
+	if err != nil {
+		die("%v", err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode/100 != 2 {
+		die("%s on %s: %d %s", used.Model, used.Host, resp.StatusCode, strings.TrimSpace(string(data)))
+	}
 	var out struct {
 		Choices []struct {
 			Message struct {
@@ -693,12 +702,7 @@ func ask(model, question string) {
 			} `json:"message"`
 		} `json:"choices"`
 	}
-	fmt.Fprintf(os.Stderr, "(asking %s on %s)\n", best.id, best.h.Name)
-	if err := callT(&best.h, "POST", "/api/llm/"+url.PathEscape(best.server)+"/v1/chat/completions",
-		map[string]any{"model": best.id, "messages": msgs, "stream": false}, &out, 15*time.Minute); err != nil {
-		die("%s on %s: %v", best.id, best.h.Name, err)
-	}
-	if len(out.Choices) == 0 {
+	if json.Unmarshal(data, &out) != nil || len(out.Choices) == 0 {
 		die("no answer")
 	}
 	c := out.Choices[0].Message
@@ -706,4 +710,29 @@ func ask(model, question string) {
 		c.Content = c.ReasoningContent
 	}
 	fmt.Println(strings.TrimSpace(c.Content))
+}
+
+// showRoute: `goblin-agent route MODEL` shows where a request would go, best first (no request is sent).
+func showRoute(model string, asJSON bool) {
+	pin := ""
+	if i := strings.Index(model, "/"); i > 0 {
+		pin, model = model[:i], model[i+1:]
+	}
+	cs, skipped := route(survey(), model, pin, true)
+	if asJSON {
+		b, _ := json.MarshalIndent(map[string]any{"candidates": cs, "paused": skipped}, "", "  ")
+		fmt.Println(string(b))
+		return
+	}
+	if len(cs) == 0 {
+		die("%v", noRoute(model, skipped))
+	}
+	for i, c := range cs {
+		fmt.Printf("%d. %s on %s (server %s): score %d, %s, %d running%s, GPU %d%%%s\n", i+1, c.Model, c.Host, c.Server, c.Score,
+			map[bool]string{true: "up", false: "stopped"}[c.Up], c.Busy, map[bool]string{true: fmt.Sprintf(" of %d", c.Slots)}[c.Slots > 0],
+			c.GPUUtil, map[bool]string{false: ", ON BATTERY"}[c.AC])
+	}
+	if len(skipped) > 0 {
+		fmt.Printf("paused (skipped): %s\n", strings.Join(skipped, ", "))
+	}
 }

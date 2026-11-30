@@ -42,6 +42,7 @@ func (s *Server) llmProxy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad server url", 500)
 		return
 	}
+	defer s.load.begin(name)()
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL = &url.URL{Scheme: target.Scheme, Host: target.Host, Path: strings.TrimRight(target.Path, "/") + "/" + rest, RawQuery: r.URL.RawQuery}

@@ -22,6 +22,10 @@ talks to Goblin only through the documented client API, so either can be upgrade
 - **Out of your way.** Chats and the programs they start run at lower priority (`chat_priority`), so the person at the
   computer comes first. On Windows the background program (`goblinw.exe`) has no console window, and
   `goblin hidden -- PROGRAM` starts model servers without one too.
+- **Any model, best computer.** `goblin-agent ask MODEL` and the model gateway send a request to the computer that
+  has the model and is least busy right now (running requests, GPU use, mains power); when that one fails before
+  answering, the next one tries. `HOST/MODEL` picks one computer; `goblin-agent pause HOST` takes a computer out of
+  automatic routing (e.g. while you play a game on it), `goblin-agent route MODEL` shows where a request would go.
 - **Files both ways.** Pictures from the phone land in the computer's `uploads` folder and their path goes into the chat;
   files a chat mentions can be opened read-only from the app.
 - **Security.** Every request is signed by a device key and pinned to the computer's certificate. New computers and
