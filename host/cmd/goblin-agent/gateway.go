@@ -170,9 +170,29 @@ func orchestrate(dir string, kiloArgs []string) {
 	k.Dir = dir
 	k.Stdin, k.Stdout, k.Stderr = os.Stdin, os.Stdout, os.Stderr
 	k.Env = append(os.Environ(), "GOBLIN_LOCAL_ONLY=1")
+	if os.Getenv("GOBLIN_REVIEWERS") == "" { // DIR/reviewers.txt: reviewer models, best first, one per line
+		if r := reviewersFile(filepath.Join(dir, "reviewers.txt")); r != "" {
+			k.Env = append(k.Env, "GOBLIN_REVIEWERS="+r)
+		}
+	}
 	start := time.Now()
 	err = k.Run()
 	if err != nil && time.Since(start) < 5*time.Second {
 		die("kilo: %v", err)
 	}
+}
+
+// reviewersFile: the models in a reviewers.txt (one per line, # comments) as a comma list.
+func reviewersFile(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var ms []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+			ms = append(ms, l)
+		}
+	}
+	return strings.Join(ms, ",")
 }

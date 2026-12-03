@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -128,5 +130,16 @@ func TestParseVerdict(t *testing.T) {
 	}
 	if _, err := parseVerdict("no json"); err == nil {
 		t.Fatal("no json accepted")
+	}
+}
+
+func TestReviewersFile(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "reviewers.txt")
+	os.WriteFile(p, []byte("# best first\nqwen\n\n flint \nomni\n"), 0o644)
+	if got := reviewersFile(p); got != "qwen,flint,omni" {
+		t.Fatalf("%q", got)
+	}
+	if reviewersFile(p+".missing") != "" {
+		t.Fatal("missing file")
 	}
 }
