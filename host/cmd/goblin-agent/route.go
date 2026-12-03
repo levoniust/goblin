@@ -78,7 +78,14 @@ func survey() []candidate {
 	if time.Since(surveyCache.at) < 10*time.Second && surveyCache.list != nil {
 		return surveyCache.list
 	}
-	hosts := network().Hosts
+	nv, err := tryNetwork()
+	if err != nil {
+		// this computer's Goblin is restarting (an update): keep the last list; the call itself retries or fails.
+		// (12-03: network() exited here and took the eval's gateway, and so an orchestrator, down with it)
+		fmt.Fprintf(os.Stderr, "(%v; using the last list of models)\n", err)
+		return surveyCache.list
+	}
+	hosts := nv.Hosts
 	per := make([][]candidate, len(hosts))
 	var wg sync.WaitGroup
 	for i, h := range hosts {

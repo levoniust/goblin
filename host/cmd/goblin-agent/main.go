@@ -209,12 +209,21 @@ type netView struct {
 }
 
 func network() netView {
+	nv, err := tryNetwork()
+	if err != nil {
+		die("%v", err)
+	}
+	return nv
+}
+
+// tryNetwork: the network as this host sees it, or an error (the gateway must not exit when its host restarts).
+func tryNetwork() (netView, error) {
 	var nv netView
 	l := st.Local
 	if err := call(&l, "GET", "/api/network", nil, &nv); err != nil {
-		die("network from %s: %v", l.Name, err)
+		return nv, fmt.Errorf("network from %s: %v", l.Name, err)
 	}
-	return nv
+	return nv, nil
 }
 
 func findHost(q string) *hostRef {
