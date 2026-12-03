@@ -114,3 +114,19 @@ func TestCandidatesOfAndSplitPin(t *testing.T) {
 		t.Fatal("400/200 must not retry")
 	}
 }
+
+func TestParseVerdict(t *testing.T) {
+	v, err := parseVerdict(`{"verdict":"fix","issues":["main.go: nil check missing"],"summary":"one bug"}`)
+	if err != nil || v.Verdict != "fix" || len(v.Issues) != 1 {
+		t.Fatalf("%+v %v", v, err)
+	}
+	if v, err := parseVerdict("Sure!\n{\"verdict\":\"ok\",\"issues\":[],\"summary\":\"fine\"}\nThanks"); err != nil || v.Verdict != "ok" {
+		t.Fatalf("wrapped: %+v %v", v, err)
+	}
+	if _, err := parseVerdict(`{"verdict":"maybe","issues":[],"summary":""}`); err == nil {
+		t.Fatal("bad verdict accepted")
+	}
+	if _, err := parseVerdict("no json"); err == nil {
+		t.Fatal("no json accepted")
+	}
+}

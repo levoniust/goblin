@@ -235,6 +235,9 @@ var system string
 // commands whose third argument is a chat id
 var chatCmds = map[string]bool{"wait": true, "last": true, "type": true, "keys": true, "screen": true, "stop": true}
 
+// review: --task --diff --tests --not --model
+var reviewArgs = map[string]string{}
+
 // ask-tim: --option (repeatable) and --wait SECONDS (0 = until answered)
 var (
 	options []string
@@ -263,6 +266,11 @@ func flags(in []string) (args []string, prompt string, asJSON bool) {
 				if n, err := strconv.Atoi(in[i+1]); err == nil {
 					waitFor = time.Duration(n) * time.Second
 				}
+				i++
+			}
+		case "--task", "--diff", "--tests", "--not", "--model":
+			if i+1 < len(in) {
+				reviewArgs[in[i][2:]] = in[i+1]
 				i++
 			}
 		case "--prompt":
@@ -345,6 +353,8 @@ func main() {
 	case "ask":
 		need(3)
 		ask(a[1], strings.Join(a[2:], " "))
+	case "review":
+		review(reviewArgs["task"], reviewArgs["diff"], reviewArgs["tests"], reviewArgs["not"], reviewArgs["model"])
 	case "route":
 		need(2)
 		showRoute(a[1], asJSON)
@@ -475,7 +485,7 @@ func main() {
 	}
 }
 
-const usage = `usage: goblin-agent pair [NAME] | hosts | list HOST | launchers HOST | new HOST KIND [NAME] [CWD] | type HOST CHAT TEXT | keys HOST CHAT KEY... | screen HOST CHAT [LINES] | stop HOST CHAT | nodes [--json] | models HOST | ask [HOST/]MODEL TEXT | route [HOST/]MODEL [--json] | pause HOST | resume HOST | gateway [PORT] | orchestrate DIR | plan GOAL -- STEP... | step N STATE [NOTE] | update TEXT | ask-tim QUESTION [--option A]... [--wait S] | question ID | finish
+const usage = `usage: goblin-agent pair [NAME] | hosts | list HOST | launchers HOST | new HOST KIND [NAME] [CWD] | type HOST CHAT TEXT | keys HOST CHAT KEY... | screen HOST CHAT [LINES] | stop HOST CHAT | nodes [--json] | models HOST | ask [HOST/]MODEL TEXT | route [HOST/]MODEL [--json] | pause HOST | resume HOST | gateway [PORT] | orchestrate DIR | plan GOAL -- STEP... | step N STATE [NOTE] | update TEXT | ask-tim QUESTION [--option A]... [--wait S] | question ID | finish | review --task T [--diff F|-] [--tests F] [--not MODEL] [--model M]
 
 `
 
