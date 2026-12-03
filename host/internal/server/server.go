@@ -44,6 +44,7 @@ type Server struct {
 	models   modelCache
 	startMu  sync.Mutex // one model-server start at a time
 	load     loadState
+	boards   *boardStore
 }
 
 type ctxKey int
@@ -55,6 +56,7 @@ func New(cfg *core.Config, home string, id *core.Identity, lg *core.Log, m *mesh
 	s.ev = newEvents(s)
 	s.meta = loadMeta(filepath.Join(home, "sessions.json"))
 	s.alerts = newAlertStore(home)
+	s.boards = newBoardStore(home)
 	m.ClientTester = s.ev.speedTest
 	m.OnChange = s.onMeshChange
 	s.routes()
@@ -116,6 +118,10 @@ func (s *Server) routes() {
 	mx.HandleFunc("GET /api/models", c(s.listModels))
 	mx.HandleFunc("GET /api/load", c(s.getLoad))
 	mx.HandleFunc("POST /api/load/accepting", c(s.postAccepting))
+	mx.HandleFunc("GET /api/boards", c(s.listBoards))
+	mx.HandleFunc("GET /api/board/{sid}", c(s.getBoard))
+	mx.HandleFunc("POST /api/board/{sid}", c(s.postBoard))
+	mx.HandleFunc("POST /api/board/{sid}/answer", c(s.answerBoard))
 	mx.HandleFunc("/api/llm/{server}/{rest...}", c(s.llmProxy))
 	mx.HandleFunc("GET /api/alerts", c(s.listAlerts))
 	mx.HandleFunc("GET /api/alerts/{aid}", c(s.getAlert))
@@ -158,6 +164,7 @@ func (s *Server) Handler() http.Handler { return s.mux }
 // Serve runs HTTPS on the configured port until ctx ends.
 func (s *Server) Serve(ctx context.Context) error {
 	s.prepareSessions()
+	go s.runBoardNudges(ctx.Done())
 	srv := &http.Server{
 		Addr:              ":" + strconv.Itoa(s.cfg.Port),
 		Handler:           s.mux,

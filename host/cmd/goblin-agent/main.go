@@ -232,6 +232,15 @@ var localOnly = os.Getenv("GOBLIN_LOCAL_ONLY") == "1"
 // flags pulls --local-only and --prompt TEXT out of the arguments (they may come anywhere).
 var system string
 
+// commands whose third argument is a chat id
+var chatCmds = map[string]bool{"wait": true, "last": true, "type": true, "keys": true, "screen": true, "stop": true}
+
+// ask-tim: --option (repeatable) and --wait SECONDS (0 = until answered)
+var (
+	options []string
+	waitFor time.Duration
+)
+
 func flags(in []string) (args []string, prompt string, asJSON bool) {
 	for i := 0; i < len(in); i++ {
 		switch in[i] {
@@ -244,6 +253,18 @@ func flags(in []string) (args []string, prompt string, asJSON bool) {
 			localOnly = true
 		case "--json":
 			asJSON = true
+		case "--option":
+			if i+1 < len(in) {
+				options = append(options, in[i+1])
+				i++
+			}
+		case "--wait":
+			if i+1 < len(in) {
+				if n, err := strconv.Atoi(in[i+1]); err == nil {
+					waitFor = time.Duration(n) * time.Second
+				}
+				i++
+			}
 		case "--prompt":
 			if i+1 < len(in) {
 				prompt = in[i+1]
@@ -272,7 +293,7 @@ func main() {
 	}
 	load()
 	// chat ids are "@12"; models often drop the @ ("12"): accept both
-	if len(a) > 2 && a[0] != "new" && a[0] != "pair" {
+	if chatCmds[a[0]] && len(a) > 2 {
 		if _, err := strconv.Atoi(a[2]); err == nil {
 			a[2] = "@" + a[2]
 		}
@@ -281,6 +302,9 @@ func main() {
 		if len(a) < n {
 			die("%s: missing arguments", a[0])
 		}
+	}
+	if boardCmd(a, options, waitFor) {
+		return
 	}
 	switch a[0] {
 	case "hosts":
@@ -451,7 +475,7 @@ func main() {
 	}
 }
 
-const usage = `usage: goblin-agent pair [NAME] | hosts | list HOST | launchers HOST | new HOST KIND [NAME] [CWD] | type HOST CHAT TEXT | keys HOST CHAT KEY... | screen HOST CHAT [LINES] | stop HOST CHAT | nodes [--json] | models HOST | ask [HOST/]MODEL TEXT | route [HOST/]MODEL [--json] | pause HOST | resume HOST | gateway [PORT] | orchestrate DIR
+const usage = `usage: goblin-agent pair [NAME] | hosts | list HOST | launchers HOST | new HOST KIND [NAME] [CWD] | type HOST CHAT TEXT | keys HOST CHAT KEY... | screen HOST CHAT [LINES] | stop HOST CHAT | nodes [--json] | models HOST | ask [HOST/]MODEL TEXT | route [HOST/]MODEL [--json] | pause HOST | resume HOST | gateway [PORT] | orchestrate DIR | plan GOAL -- STEP... | step N STATE [NOTE] | update TEXT | ask-tim QUESTION [--option A]... [--wait S] | question ID | finish
 
 `
 
