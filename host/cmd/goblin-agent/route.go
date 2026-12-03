@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -207,7 +208,7 @@ func retryable(code int) bool {
 }
 
 // tryRoute sends body to each candidate in turn (at most 3) until one answers; the caller reads and closes resp.
-func tryRoute(cs []candidate, path string, body func(c candidate) []byte, onTry func(c candidate)) (*http.Response, candidate, error) {
+func tryRoute(ctx context.Context, cs []candidate, path string, body func(c candidate) []byte, onTry func(c candidate)) (*http.Response, candidate, error) {
 	var last error
 	for i, c := range cs {
 		if i == 3 {
@@ -217,7 +218,7 @@ func tryRoute(cs []candidate, path string, body func(c candidate) []byte, onTry 
 			onTry(c)
 		}
 		h := c.host
-		resp, err := rawCall(&h, "POST", "/api/llm/"+url.PathEscape(c.Server)+"/v1/"+path, body(c))
+		resp, err := rawCall(ctx, &h, "POST", "/api/llm/"+url.PathEscape(c.Server)+"/v1/"+path, body(c))
 		if err == nil && !retryable(resp.StatusCode) {
 			return resp, c, nil
 		}

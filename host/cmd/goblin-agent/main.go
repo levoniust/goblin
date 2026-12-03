@@ -34,6 +34,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/tls"
@@ -758,7 +759,7 @@ func ask(model, question string) {
 		content = parts
 	}
 	msgs = append(msgs, map[string]any{"role": "user", "content": content})
-	resp, used, err := tryRoute(cs, "chat/completions", func(c candidate) []byte {
+	resp, used, err := tryRoute(context.Background(), cs, "chat/completions", func(c candidate) []byte {
 		b, _ := json.Marshal(map[string]any{"model": c.Model, "messages": msgs, "stream": false})
 		return b
 	}, func(c candidate) { fmt.Fprintf(os.Stderr, "(asking %s on %s, server %s)\n", c.Model, c.Host, c.Server) })

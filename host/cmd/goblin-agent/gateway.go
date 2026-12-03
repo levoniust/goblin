@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -81,7 +82,7 @@ func gatewayHandler() http.Handler {
 		if swapped {
 			w.Header().Set("X-Goblin-Swapped", model+" takes no "+strings.Join(needs, "/"))
 		}
-		resp, used, err := tryRoute(cs, r.PathValue("rest"), func(c candidate) []byte {
+		resp, used, err := tryRoute(r.Context(), cs, r.PathValue("rest"), func(c candidate) []byte {
 			req["model"] = c.Model
 			b, _ := json.Marshal(req)
 			return b
@@ -118,7 +119,9 @@ func gatewayHandler() http.Handler {
 }
 
 // rawCall: a signed request whose response is streamed by the caller (no timeout: answers can take minutes).
-func rawCall(h *hostRef, method, path string, body []byte) (*http.Response, error) {
+// ctx ends the call: the gateway passes its client's context, so a client that gives up stops the model too
+// (12-03: an eval answer stuck in a loop generated 253K tokens for 2 h after its client timed out).
+func rawCall(ctx context.Context, h *hostRef, method, path string, body []byte) (*http.Response, error) {
 	if h.addr == "" {
 		answers(h)
 	}
@@ -130,7 +133,7 @@ func rawCall(h *hostRef, method, path string, body []byte) (*http.Response, erro
 		}
 		addr, pin, u = l.addr, l.Pin, "/relay/"+h.ID+path
 	}
-	req, _ := http.NewRequest(method, "https://"+addr+u, bytes.NewReader(body))
+	req, _ := http.NewRequestWithContext(ctx, method, "https://"+addr+u, bytes.NewReader(body))
 	req.Header.Set(core.AuthHeader, id.SignRequest(h.ID, method, path))
 	req.Header.Set("Content-Type", "application/json")
 	return pinned(pin, 0).Do(req)

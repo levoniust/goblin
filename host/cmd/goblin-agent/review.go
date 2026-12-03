@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -116,7 +117,7 @@ func review(task, diffPath, testsPath, not, model string) {
 	user := "TASK:\n" + task + "\n\nDIFF:\n" + orNone(readArg(diffPath, 60000)) + "\n\nTEST OUTPUT:\n" + orNone(readArg(testsPath, 12000))
 	cs := pickReviewer(model, not)
 	msgs := []map[string]string{{"role": "system", "content": reviewSystem}, {"role": "user", "content": user}}
-	resp, used, err := tryRoute(cs, "chat/completions", func(c candidate) []byte {
+	resp, used, err := tryRoute(context.Background(), cs, "chat/completions", func(c candidate) []byte {
 		b, _ := json.Marshal(map[string]any{"model": c.Model, "messages": msgs, "stream": false, "temperature": 0.2,
 			"response_format": map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "review", "schema": reviewSchema}}})
 		return b
