@@ -65,6 +65,12 @@ func TestBoardPlanStepsPercent(t *testing.T) {
 	if b.Goal != "Fix Luna shadows" || b.Percent != 25 || b.Current != "Step 2 of 4: Fix it" || b.Name != "Orchestrator" {
 		t.Fatalf("%+v", b)
 	}
+	// the same step state again (an agent retrying) adds nothing to the timeline
+	n := len(b.Updates)
+	post(t, s, "@7", `{"op":"step","n":1,"state":"done"}`)
+	if b = board(t, s, "@7"); len(b.Updates) != n {
+		t.Fatalf("repeat added an update: %d -> %d", n, len(b.Updates))
+	}
 	// re-planning keeps finished steps
 	post(t, s, "@7", `{"op":"plan","steps":["Read the bug","Fix it","Run tests","Review","Write notes"]}`)
 	if b = board(t, s, "@7"); b.Percent != 20 || b.Steps[0].State != "done" || b.Steps[1].State != "working" {

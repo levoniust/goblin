@@ -233,6 +233,9 @@ func (s *Server) postBoard(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		st := &x.Steps[in.N-1]
+		if st.State == in.State && (in.Note == "" || bclip(in.Note, 300) == st.Note) {
+			break // a repeat (an agent retrying a command): nothing new for the timeline
+		}
 		st.State = in.State
 		if in.Note != "" {
 			st.Note = bclip(in.Note, 300)
