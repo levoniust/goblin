@@ -56,13 +56,13 @@ func board(t *testing.T, s *Server, sid string) Board {
 
 func TestBoardPlanStepsPercent(t *testing.T) {
 	s := boardServer(t, "%7")
-	if c, _ := post(t, s, "@7", `{"op":"plan","goal":"Fix Luna shadows","steps":["Read the bug","Fix it","Run tests","Review"]}`); c != 200 {
+	if c, _ := post(t, s, "@7", `{"op":"plan","goal":"Fix the shadows","steps":["Read the bug","Fix it","Run tests","Review"]}`); c != 200 {
 		t.Fatal(c)
 	}
 	post(t, s, "@7", `{"op":"step","n":1,"state":"done"}`)
 	post(t, s, "%7", `{"op":"step","n":2,"state":"working","note":"on TimPCMR"}`)
 	b := board(t, s, "@7")
-	if b.Goal != "Fix Luna shadows" || b.Percent != 25 || b.Current != "Step 2 of 4: Fix it" || b.Name != "Orchestrator" {
+	if b.Goal != "Fix the shadows" || b.Percent != 25 || b.Current != "Step 2 of 4: Fix it" || b.Name != "Orchestrator" {
 		t.Fatalf("%+v", b)
 	}
 	// the same step state again (an agent retrying) adds nothing to the timeline
@@ -111,7 +111,7 @@ func TestBoardQuestionWithNote(t *testing.T) {
 	if code := answer(`{"question":"` + qid + `"}`); code != 400 {
 		t.Fatalf("empty answer: %d", code)
 	}
-	if code := answer(`{"question":"` + qid + `","option":"Later","note":"after Luna 0.5.3 ships"}`); code != 200 {
+	if code := answer(`{"question":"` + qid + `","option":"Later","note":"after 1.2 ships"}`); code != 200 {
 		t.Fatalf("answer: %d", code)
 	}
 	if code := answer(`{"question":"` + qid + `","option":"Yes"}`); code != 409 {
@@ -119,12 +119,12 @@ func TestBoardQuestionWithNote(t *testing.T) {
 	}
 	b := board(t, s, "@3")
 	q := b.Questions[0]
-	if q.State != "answered" || q.Option != "Later" || q.Note != "after Luna 0.5.3 ships" || q.Options[2] != "Later" {
+	if q.State != "answered" || q.Option != "Later" || q.Note != "after 1.2 ships" || q.Options[2] != "Later" {
 		t.Fatalf("%+v", q)
 	}
 	// a note alone is an answer too
 	_, m = post(t, s, "@3", `{"op":"ask","text":"Which folder?"}`)
-	if code := answer(`{"question":"` + m["question"].(string) + `","note":"use ~/projects/luna"}`); code != 200 {
+	if code := answer(`{"question":"` + m["question"].(string) + `","note":"use ~/projects/app"}`); code != 200 {
 		t.Fatalf("note-only: %d", code)
 	}
 }
