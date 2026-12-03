@@ -24,12 +24,12 @@ func fake(routes map[string]string) *httptest.Server {
 func TestProbeModels(t *testing.T) {
 	ctx := context.Background()
 	single := fake(map[string]string{
-		"/v1/models": `{"data":[{"id":"qwen3.8-flash-next"}]}`,
+		"/v1/models": `{"data":[{"id":"qwen3.8-flash-next","architecture":{"input_modalities":["text","image"]}}]}`,
 		"/props":     `{"model_path":"/m/Qwen-UD-Q4_K_XL-00001-of-00004.gguf","default_generation_settings":{"n_ctx":262144}}`,
 	})
 	defer single.Close()
 	m := probeModels(ctx, "qwen", single.URL)
-	if !m.Up || m.Kind != "llama.cpp" || len(m.Models) != 1 || m.Models[0].State != "loaded" || m.Models[0].Ctx != 262144 || m.Models[0].File != "Qwen-UD-Q4_K_XL-00001-of-00004.gguf" {
+	if !m.Up || m.Kind != "llama.cpp" || len(m.Models) != 1 || m.Models[0].State != "loaded" || m.Models[0].Ctx != 262144 || m.Models[0].File != "Qwen-UD-Q4_K_XL-00001-of-00004.gguf" || len(m.Models[0].Inputs) != 2 {
 		t.Fatalf("single: %+v", m)
 	}
 	router := fake(map[string]string{"/v1/models": `{"data":[{"id":"gpt-oss-20b","status":{"value":"loaded"}},{"id":"nemotron-e4b","status":{"value":"unloaded"}}]}`})

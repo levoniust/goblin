@@ -31,6 +31,8 @@ type ModelInfo struct {
 	State string `json:"state,omitempty"` // loaded | unloaded | loading | sleeping ("" = unknown)
 	Ctx   int    `json:"ctx,omitempty"`
 	File  string `json:"file,omitempty"`
+	// Inputs: what the model takes (text, image, audio, video) when its server says so (0.4+); unknown = nil
+	Inputs []string `json:"inputs,omitempty"`
 }
 
 // autoPorts: where local model servers usually listen.
@@ -128,6 +130,9 @@ func probeModels(ctx context.Context, name, base string) ModelServer {
 			Status *struct {
 				Value string `json:"value"`
 			} `json:"status"`
+			Arch *struct {
+				Inputs []string `json:"input_modalities"`
+			} `json:"architecture"`
 		} `json:"data"`
 	}
 	if err := getJSON(ctx, base+"/v1/models", &list); err != nil {
@@ -148,6 +153,9 @@ func probeModels(ctx context.Context, name, base string) ModelServer {
 	router := false
 	for _, d := range list.Data {
 		mi := ModelInfo{ID: d.ID}
+		if d.Arch != nil {
+			mi.Inputs = d.Arch.Inputs
+		}
 		if d.Status != nil {
 			router, mi.State = true, d.Status.Value
 		}

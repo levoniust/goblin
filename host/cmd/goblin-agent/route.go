@@ -18,17 +18,18 @@ import (
 
 type candidate struct {
 	host      hostRef
-	Host      string `json:"host"`
-	Server    string `json:"server"`
-	Model     string `json:"model"`
-	Up        bool   `json:"up"`
-	State     string `json:"state,omitempty"`
-	Accepting bool   `json:"accepting"`
-	AC        bool   `json:"ac"`
-	Busy      int    `json:"busy"`
-	Slots     int    `json:"slots,omitempty"`
-	GPUUtil   int    `json:"gpu_util"` // busiest GPU on that computer, percent
-	Score     int    `json:"score"`
+	Host      string   `json:"host"`
+	Server    string   `json:"server"`
+	Model     string   `json:"model"`
+	Up        bool     `json:"up"`
+	State     string   `json:"state,omitempty"`
+	Accepting bool     `json:"accepting"`
+	AC        bool     `json:"ac"`
+	Busy      int      `json:"busy"`
+	Slots     int      `json:"slots,omitempty"`
+	GPUUtil   int      `json:"gpu_util"`         // busiest GPU on that computer, percent
+	Inputs    []string `json:"inputs,omitempty"` // text, image, audio, video (nil = unknown)
+	Score     int      `json:"score"`
 }
 
 type nodeLoad struct {
@@ -50,7 +51,10 @@ type nodeLoad struct {
 type modelServer struct {
 	Name   string
 	Up     bool
-	Models []struct{ ID, State string }
+	Models []struct {
+		ID, State string
+		Inputs    []string
+	}
 }
 
 // surveyCache: the gateway runs for hours; the network is asked again at most every 10 s (or after a failure).
@@ -116,7 +120,7 @@ func candidatesOf(r hostRef, ms []modelServer, ld nodeLoad) []candidate {
 		}
 		for _, x := range m.Models {
 			out = append(out, candidate{host: r, Host: r.Name, Server: m.Name, Model: x.ID, Up: m.Up, State: x.State,
-				Accepting: ld.Accepting, AC: ld.AC, Busy: busy, Slots: slots, GPUUtil: gpu})
+				Accepting: ld.Accepting, AC: ld.AC, Busy: busy, Slots: slots, GPUUtil: gpu, Inputs: x.Inputs})
 		}
 	}
 	return out
@@ -127,6 +131,11 @@ func candidatesOf(r hostRef, ms []modelServer, ld nodeLoad) []candidate {
 func score(c candidate, model string, fuzzy bool) int {
 	s := 0
 	switch {
+	case model == "auto": // any model that takes what the request carries (route needs); only models whose inputs are known
+		if c.Inputs == nil {
+			return -1
+		}
+		s = 1000
 	case strings.EqualFold(c.Model, model):
 		s = 1000
 	case fuzzy && strings.Contains(strings.ToLower(c.Model), strings.ToLower(model)):
@@ -152,9 +161,12 @@ func score(c candidate, model string, fuzzy bool) int {
 
 // route: the computers to try for model, best first. pin = a host name or id ("" = any). Paused computers are
 // left out unless pinned; skipped says which (for the error message).
-func route(all []candidate, model, pin string, fuzzy bool) (out []candidate, skipped []string) {
+func route(all []candidate, model, pin string, fuzzy bool, needs ...string) (out []candidate, skipped []string) {
 	seen := map[string]bool{}
 	for _, c := range all {
+		if !takes(c, needs) {
+			continue
+		}
 		if pin != "" && !strings.EqualFold(c.Host, pin) && c.host.ID != pin {
 			continue
 		}
@@ -222,4 +234,60 @@ func tryRoute(cs []candidate, path string, body func(c candidate) []byte, onTry 
 		forgetSurvey()
 	}
 	return nil, candidate{}, last
+}
+
+// takes: the model accepts every input in needs (text always; unknown inputs = text only).
+func takes(c candidate, needs []string) bool {
+	for _, n := range needs {
+		if n == "text" {
+			continue
+		}
+		ok := false
+		for _, i := range c.Inputs {
+			ok = ok || i == n
+		}
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// needsOf: what a chat request carries besides text (OpenAI image_url / input_audio parts, Anthropic image blocks).
+func needsOf(req map[string]any) []string {
+	seen := map[string]bool{}
+	msgs, _ := req["messages"].([]any)
+	for _, m := range msgs {
+		mm, _ := m.(map[string]any)
+		parts, _ := mm["content"].([]any)
+		for _, p := range parts {
+			pm, _ := p.(map[string]any)
+			switch pm["type"] {
+			case "image_url", "image":
+				seen["image"] = true
+			case "input_audio", "audio":
+				seen["audio"] = true
+			case "video_url", "video":
+				seen["video"] = true
+			}
+		}
+	}
+	var out []string
+	for _, k := range []string{"image", "audio", "video"} {
+		if seen[k] {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// routeFor: the computers for a request; a bare model that cannot take the request's images/audio is replaced by the
+// best model that can (route by need). A pinned model is never replaced.
+func routeFor(all []candidate, model, pin string, fuzzy bool, needs []string) ([]candidate, []string, bool) {
+	cs, skipped := route(all, model, pin, fuzzy, needs...)
+	if len(cs) > 0 || len(needs) == 0 || pin != "" || model == "auto" {
+		return cs, skipped, false
+	}
+	cs, skipped = route(all, "auto", "", false, needs...)
+	return cs, skipped, len(cs) > 0
 }

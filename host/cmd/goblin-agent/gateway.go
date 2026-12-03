@@ -23,8 +23,8 @@ import (
 // gatewayModels: the ids the gateway offers: "Host:model" for one computer, plus each bare model name, which goes
 // to the best computer that has it (route.go).
 func gatewayModels() []string {
-	var ids []string
-	seen := map[string]bool{}
+	ids := []string{"auto"} // the best model for what the request carries (images, audio)
+	seen := map[string]bool{"auto": true}
 	for _, c := range survey() {
 		for _, id := range []string{c.Host + ":" + c.Model, c.Model} {
 			if !seen[strings.ToLower(id)] {
@@ -68,10 +68,18 @@ func gatewayHandler() http.Handler {
 		want, _ := req["model"].(string)
 		all := survey()
 		pin, model := splitPin(all, want)
-		cs, skipped := route(all, model, pin, false)
+		needs := needsOf(req)
+		cs, skipped, swapped := routeFor(all, model, pin, false, needs)
 		if len(cs) == 0 {
-			http.Error(w, noRoute(want, skipped).Error(), 404)
+			msg := noRoute(want, skipped).Error()
+			if len(needs) > 0 {
+				msg += " that takes " + strings.Join(needs, " + ")
+			}
+			http.Error(w, msg, 404)
 			return
+		}
+		if swapped {
+			w.Header().Set("X-Goblin-Swapped", model+" takes no "+strings.Join(needs, "/"))
 		}
 		resp, used, err := tryRoute(cs, r.PathValue("rest"), func(c candidate) []byte {
 			req["model"] = c.Model
@@ -89,6 +97,7 @@ func gatewayHandler() http.Handler {
 			}
 		}
 		w.Header().Set("X-Goblin-Host", used.Host)
+		w.Header().Set("X-Goblin-Model", used.Model)
 		w.WriteHeader(resp.StatusCode)
 		buf := make([]byte, 16<<10)
 		f, _ := w.(http.Flusher)

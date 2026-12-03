@@ -235,6 +235,9 @@ var system string
 // commands whose third argument is a chat id
 var chatCmds = map[string]bool{"wait": true, "last": true, "type": true, "keys": true, "screen": true, "stop": true}
 
+// ask: --image FILE / --audio FILE (kind, path)
+var attach [][2]string
+
 // review: --task --diff --tests --not --model
 var reviewArgs = map[string]string{}
 
@@ -266,6 +269,11 @@ func flags(in []string) (args []string, prompt string, asJSON bool) {
 				if n, err := strconv.Atoi(in[i+1]); err == nil {
 					waitFor = time.Duration(n) * time.Second
 				}
+				i++
+			}
+		case "--image", "--audio":
+			if i+1 < len(in) {
+				attach = append(attach, [2]string{in[i][2:], in[i+1]})
 				i++
 			}
 		case "--task", "--diff", "--tests", "--not", "--model":
@@ -485,7 +493,7 @@ func main() {
 	}
 }
 
-const usage = `usage: goblin-agent pair [NAME] | hosts | list HOST | launchers HOST | new HOST KIND [NAME] [CWD] | type HOST CHAT TEXT | keys HOST CHAT KEY... | screen HOST CHAT [LINES] | stop HOST CHAT | nodes [--json] | models HOST | ask [HOST/]MODEL TEXT | route [HOST/]MODEL [--json] | pause HOST | resume HOST | gateway [PORT] | orchestrate DIR | plan GOAL -- STEP... | step N STATE [NOTE] | update TEXT | ask-tim QUESTION [--option A]... [--wait S] | question ID | finish | review --task T [--diff F|-] [--tests F] [--not MODEL] [--model M]
+const usage = `usage: goblin-agent pair [NAME] | hosts | list HOST | launchers HOST | new HOST KIND [NAME] [CWD] | type HOST CHAT TEXT | keys HOST CHAT KEY... | screen HOST CHAT [LINES] | stop HOST CHAT | nodes [--json] | models HOST | ask [HOST/]MODEL TEXT | ask [HOST/]MODEL|auto TEXT [--image F] [--audio F] | route [HOST/]MODEL [--json] | pause HOST | resume HOST | gateway [PORT] | orchestrate DIR | plan GOAL -- STEP... | step N STATE [NOTE] | update TEXT | ask-tim QUESTION [--option A]... [--wait S] | question ID | finish | review --task T [--diff F|-] [--tests F] [--not MODEL] [--model M]
 
 `
 
@@ -707,15 +715,49 @@ func ask(model, question string) {
 	if i := strings.Index(model, "/"); i > 0 {
 		pin, model = model[:i], model[i+1:]
 	}
-	cs, skipped := route(survey(), model, pin, true)
+	parts := []map[string]any{{"type": "text", "text": question}}
+	var needs []string
+	for _, a := range attach {
+		b, err := os.ReadFile(a[1])
+		if err != nil {
+			die("%v", err)
+		}
+		enc := base64.StdEncoding.EncodeToString(b)
+		ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(a[1])), ".")
+		if a[0] == "image" {
+			mime := map[string]string{"jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp", "gif": "image/gif"}[ext]
+			if mime == "" {
+				mime = "image/png"
+			}
+			parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:" + mime + ";base64," + enc}})
+		} else {
+			if ext != "mp3" {
+				ext = "wav"
+			}
+			parts = append(parts, map[string]any{"type": "input_audio", "input_audio": map[string]any{"data": enc, "format": ext}})
+		}
+		needs = append(needs, a[0])
+	}
+	cs, skipped, swapped := routeFor(survey(), model, pin, true, needs)
 	if len(cs) == 0 {
-		die("%v (goblin-agent nodes)", noRoute(model, skipped))
+		msg := noRoute(model, skipped).Error()
+		if len(needs) > 0 {
+			msg += " that takes " + strings.Join(needs, " + ")
+		}
+		die("%s (goblin-agent nodes)", msg)
 	}
-	msgs := []map[string]string{}
+	if swapped {
+		fmt.Fprintf(os.Stderr, "(%s takes no %s: using %s instead)\n", model, strings.Join(needs, "/"), cs[0].Model)
+	}
+	msgs := []map[string]any{}
 	if system != "" {
-		msgs = append(msgs, map[string]string{"role": "system", "content": system})
+		msgs = append(msgs, map[string]any{"role": "system", "content": system})
 	}
-	msgs = append(msgs, map[string]string{"role": "user", "content": question})
+	var content any = question
+	if len(parts) > 1 {
+		content = parts
+	}
+	msgs = append(msgs, map[string]any{"role": "user", "content": content})
 	resp, used, err := tryRoute(cs, "chat/completions", func(c candidate) []byte {
 		b, _ := json.Marshal(map[string]any{"model": c.Model, "messages": msgs, "stream": false})
 		return b

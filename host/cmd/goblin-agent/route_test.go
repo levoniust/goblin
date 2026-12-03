@@ -84,7 +84,10 @@ func TestRouteTieBreakStable(t *testing.T) {
 }
 
 func TestCandidatesOfAndSplitPin(t *testing.T) {
-	ms := []modelServer{{Name: "8080", Up: true, Models: []struct{ ID, State string }{{"qwen", "loaded"}, {"llama3:8b", ""}}}}
+	ms := []modelServer{{Name: "8080", Up: true, Models: []struct {
+		ID, State string
+		Inputs    []string
+	}{{"qwen", "loaded", []string{"text", "image"}}, {"llama3:8b", "", nil}}}}
 	ld := nodeLoad{Accepting: true, AC: true}
 	ld.GPUs = append(ld.GPUs, struct {
 		Name    string `json:"name"`
@@ -141,5 +144,42 @@ func TestReviewersFile(t *testing.T) {
 	}
 	if reviewersFile(p+".missing") != "" {
 		t.Fatal("missing file")
+	}
+}
+
+func TestRouteByNeed(t *testing.T) {
+	all := []candidate{
+		cand("Desktop", "a1", "qwen", func(c *candidate) { c.Inputs = []string{"text", "image", "video"} }),
+		cand("Gamer", "b2", "flint", func(c *candidate) { c.Inputs = []string{"text"} }),
+		cand("NAS", "v9", "omni", func(c *candidate) { c.Inputs = []string{"text", "image", "audio", "video"}; c.Busy = 1 }),
+		cand("Desktop", "a1", "rp", nil), // inputs unknown: never picked for auto
+	}
+	img := map[string]any{"messages": []any{map[string]any{"role": "user", "content": []any{
+		map[string]any{"type": "text", "text": "what is this"}, map[string]any{"type": "image_url"}}}}}
+	if n := needsOf(img); len(n) != 1 || n[0] != "image" {
+		t.Fatalf("needs %v", n)
+	}
+	if n := needsOf(map[string]any{"messages": []any{map[string]any{"content": "plain"}}}); len(n) != 0 {
+		t.Fatalf("plain needs %v", n)
+	}
+	// flint takes no images: a bare name is swapped for the best model that does (qwen: idle beats busy omni)
+	cs, _, swapped := routeFor(all, "flint", "", false, []string{"image"})
+	if !swapped || len(cs) != 2 || cs[0].Model != "qwen" {
+		t.Fatalf("swap: %v %+v", swapped, cs)
+	}
+	// audio: only omni
+	if cs, _, _ := routeFor(all, "auto", "", false, []string{"audio"}); len(cs) != 1 || cs[0].Model != "omni" {
+		t.Fatalf("audio: %+v", cs)
+	}
+	// pinned is never swapped
+	if cs, _, swapped := routeFor(all, "flint", "Gamer", false, []string{"image"}); swapped || len(cs) != 0 {
+		t.Fatalf("pinned: %v %+v", swapped, cs)
+	}
+	// text auto skips models with unknown inputs
+	cs, _, _ = routeFor(all, "auto", "", false, nil)
+	for _, c := range cs {
+		if c.Model == "rp" {
+			t.Fatal("rp model picked for auto")
+		}
 	}
 }
