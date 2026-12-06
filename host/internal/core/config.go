@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 )
 
-const Version = "0.4.0"
+const Version = "0.4.1"
 
 // API is the major version of the client API (docs/PROTOCOL.md). Changes inside one major version only add things;
 // a breaking change is API 2, and nodes keep serving API 1 for at least one release.
