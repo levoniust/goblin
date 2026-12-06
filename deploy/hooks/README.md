@@ -2,7 +2,9 @@
 
 They tell Goblin what a chat is doing (working, needs permission, has a question, done), which drives the status in
 Switchboard and its alerts. All of them call `goblin hook`, do nothing outside a Goblin chat, never print, and never
-make the harness wait.
+make the harness wait. One exception (0.5.0): Claude Code sessions outside Goblin still report how a turn ended
+(`Stop` / `StopFailure`), so Goblin knows when this computer's Claude account hits a usage limit, needs a login or a
+payment, and when it works again. Include `StopFailure` when you merge the hooks.
 
 | Harness | File | Where it goes |
 |---|---|---|

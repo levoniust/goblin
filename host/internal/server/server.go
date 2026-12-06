@@ -45,6 +45,7 @@ type Server struct {
 	startMu  sync.Mutex // one model-server start at a time
 	load     loadState
 	boards   *boardStore
+	health   *healthStore
 }
 
 type ctxKey int
@@ -56,6 +57,7 @@ func New(cfg *core.Config, home string, id *core.Identity, lg *core.Log, m *mesh
 	s.ev = newEvents(s)
 	s.meta = loadMeta(filepath.Join(home, "sessions.json"))
 	s.alerts = newAlertStore(home)
+	s.health = newHealthStore(home)
 	s.boards = newBoardStore(home)
 	m.ClientTester = s.ev.speedTest
 	m.OnChange = s.onMeshChange
@@ -101,7 +103,7 @@ func (s *Server) routes() {
 		s.mesh.Dismiss(r.PathValue("id"))
 		writeJSON(w, map[string]any{"ok": true})
 	}))
-	mx.HandleFunc("GET /api/launchers", c(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, core.WithLocal(s.cfg.Live().Launchers)) }))
+	mx.HandleFunc("GET /api/launchers", c(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.withHealth(s.cfg.Live().Launchers)) }))
 	mx.HandleFunc("GET /api/sessions", c(s.listSessions))
 	mx.HandleFunc("POST /api/sessions", c(s.createSession))
 	mx.HandleFunc("POST /api/sessions/{sid}/rename", c(s.renameSession))
@@ -199,7 +201,7 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		"os": runtime.GOOS, "proto": 2, "goblin": 1, "product": "goblin", "api": core.API,
 		// "goblin1" is the name the first app builds look for; keep it
 		"features": append(append([]string{}, core.Features...), "goblin1"),
-		"kinds":    kinds, "power": power(), "launchers": core.WithLocal(s.cfg.Live().Launchers), "roots": s.cfg.Live().Roots, "vigil": s.cfg.Live().Links["vigil"] != "",
+		"kinds":    kinds, "power": power(), "launchers": s.withHealth(s.cfg.Live().Launchers), "roots": s.cfg.Live().Roots, "vigil": s.cfg.Live().Links["vigil"] != "",
 		"links": links,
 	})
 }

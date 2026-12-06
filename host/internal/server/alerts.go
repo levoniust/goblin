@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/levoniust/goblin/host/internal/core"
 	"github.com/levoniust/goblin/host/internal/term"
 )
 
@@ -27,7 +28,8 @@ type HookEvent struct {
 	Title   string        `json:"title,omitempty"`
 	Detail  string        `json:"detail,omitempty"`
 	Options []AlertOption `json:"options,omitempty"`
-	PIDs    []int         `json:"pids,omitempty"` // the hook's process and its parents, when Chat is unknown
+	PIDs    []int         `json:"pids,omitempty"`  // the hook's process and its parents, when Chat is unknown
+	Error   string        `json:"error,omitempty"` // event "failed" (0.5.0): Claude Code's StopFailure error type
 }
 
 type AlertOption struct {
@@ -170,6 +172,22 @@ func (a *alertStore) apply(e HookEvent, w term.Window, host string) (*Alert, boo
 	return al, true
 }
 
+// notice: an alert that belongs to no chat (0.5.0: "Claude hit its usage limit", "Claude works again"). It is
+// closed at once (nothing to answer); clients show and notify it like a finished chat.
+func (a *alertStore) notice(title, body, name, host string) *Alert {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.next++
+	al := &Alert{ID: a.next, TS: float64(time.Now().UnixMilli()) / 1000, Name: name, Kind: "claude", Type: "done",
+		Title: clip(title, 120), Body: clip(body, 900), State: "closed", Options: []AlertOption{}, Host: host}
+	a.list = append(a.list, al)
+	if len(a.list) > a.keep {
+		a.list = a.list[len(a.list)-a.keep:]
+	}
+	a.saveLocked()
+	return al
+}
+
 func (a *alertStore) get(id int) *Alert {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -253,6 +271,17 @@ func (u *uiServer) hook(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) hookEvent(e HookEvent) {
+	if al := s.claudeHook(e); al != nil {
+		s.ev.broadcast(map[string]any{"type": "alert", "alert": al})
+	}
+	if e.Event == "failed" { // for the chat it is a finished turn whose last message is the error
+		e.Event = "done"
+		if x, ok := core.ClassifyClaude(e.Error, e.Detail, time.Now()); ok {
+			e.Title = "Claude: " + x.Summary(time.Local)
+		} else {
+			e.Title = "Stopped: " + e.Error
+		}
+	}
 	var win term.Window
 	if ws, err := s.term.Windows(); err == nil {
 		found := false

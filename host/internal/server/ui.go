@@ -161,7 +161,7 @@ func (u *uiServer) state(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{
 		"node": map[string]any{"name": s.cfg.Name, "id": s.id.ID, "version": core.Version, "api": core.API, "os": runtime.GOOS + "/" + runtime.GOARCH,
 			"port": s.cfg.Port, "data": s.home, "config": core.ConfigPath(s.home), "started": started.UnixMilli(), "pin_set": core.HasPIN(s.home)},
-		"network": s.mesh.Status(), "chats": chats, "launchers": core.WithLocal(live.Launchers), "links": live.Links,
+		"network": s.mesh.Status(), "chats": chats, "launchers": s.withHealth(live.Launchers), "links": live.Links,
 		"models":     s.modelServers(r.Context()),
 		"load":       s.nodeLoad(r.Context()),
 		"prefer_hub": live.PreferHub, "never_hub": live.NeverHub,

@@ -14,7 +14,9 @@
 //	goblin-agent nodes [--json]                  every computer: online, power, launchers (model, local), loaded models,
 //	                                             busy chats: what the orchestrator plans with
 //	goblin-agent wait HOST CHAT [SECONDS]        until the chat stops working (done, permission, question, ended);
-//	                                             prints the status and its last message (default 1800 s)
+//	                                             prints the status and its last message (default 1800 s). A Claude
+//	                                             chat stopped by its account prints limited / login / billing / error
+//	                                             instead of done, then "until TIME · message" (0.5.0)
 //	goblin-agent last HOST CHAT                  the chat's last message (its newest alert)
 //	goblin-agent ask [HOST/]MODEL "question" [--system TEXT]
 //	                                             ask any model on the network directly (no chat): finds the
@@ -24,6 +26,8 @@
 //	goblin-agent orchestrate DIR [KILO ARGS]     the orchestrator launcher: gateway + DIR/kilo.json listing every network
 //	                                             model + Kilo in DIR (local only)
 //	--local-only (or GOBLIN_LOCAL_ONLY=1)        never start a launcher that is not on a local model
+//	--force                                      new: start a Claude launcher even when its account is marked as not
+//	                                             working (usage limit, login, payment); without it: exit 5
 //	goblin-agent type HOST CHAT TEXT...          type TEXT and press Enter
 //	goblin-agent keys HOST CHAT KEY...           press keys (Enter, Escape, Up, C-c, ...)
 //	goblin-agent screen HOST CHAT [LINES]        print the chat's screen
@@ -239,6 +243,9 @@ func findHost(q string) *hostRef {
 
 var localOnly = os.Getenv("GOBLIN_LOCAL_ONLY") == "1"
 
+// new --force: start a launcher whose account is marked as not working
+var force bool
+
 // flags pulls --local-only and --prompt TEXT out of the arguments (they may come anywhere).
 var system string
 
@@ -267,6 +274,8 @@ func flags(in []string) (args []string, prompt string, asJSON bool) {
 			}
 		case "--local-only":
 			localOnly = true
+		case "--force":
+			force = true
 		case "--json":
 			asJSON = true
 		case "--option":
@@ -439,11 +448,19 @@ func main() {
 	case "new":
 		need(3)
 		h := findHost(a[1])
-		if localOnly {
-			var ls []core.Launcher
-			if err := call(h, "GET", "/api/launchers", nil, &ls); err != nil {
-				die("%v", err)
+		var ls []core.Launcher
+		if err := call(h, "GET", "/api/launchers", nil, &ls); err != nil {
+			die("%v", err)
+		}
+		for _, l := range ls {
+			// 0.5.0: a Claude account that can't work right now (limit, login, payment): pick another, exit 5
+			if l.Kind == a[2] && !force && !l.Health.OK(time.Now()) {
+				fmt.Fprintf(os.Stderr, "goblin-agent: %s on %s is unavailable: Claude %s (%s). Use another Claude account, else Qwen (--force starts it anyway)\n",
+					a[2], h.Name, l.Health.Summary(time.Local), l.Health.Detail)
+				os.Exit(5)
 			}
+		}
+		if localOnly {
 			ok := false
 			for _, l := range ls {
 				if l.Kind == a[2] && l.IsLocal() {
@@ -553,6 +570,28 @@ func lastMessage(h *hostRef, pane string) string {
 	return ""
 }
 
+// accountTrouble: if text is Claude's "usage limit / login / payment" error, print the state (limited | login |
+// billing | error) and "until TIME · message" and report true (0.5.0).
+func accountTrouble(text string) bool {
+	x, ok := core.ClassifyClaudeText(text, time.Now())
+	if !ok {
+		return false
+	}
+	fmt.Println(x.State)
+	until := ""
+	if !x.Until.IsZero() {
+		until = "until " + x.Until.Local().Format("Mon 15:04") + " · "
+	}
+	fmt.Println(until + x.Detail)
+	return true
+}
+
+func screenText(h *hostRef, pane string, lines int) string {
+	var sc struct{ Text string }
+	call(h, "GET", "/api/sessions/"+url.PathEscape(pane)+"/screen?lines="+strconv.Itoa(lines), nil, &sc)
+	return sc.Text
+}
+
 // waitChat polls until the chat is no longer working.
 func waitChat(h *hostRef, id string, max time.Duration) {
 	end, seenWork := time.Now().Add(max), false
@@ -575,17 +614,35 @@ func waitChat(h *hostRef, id string, max time.Duration) {
 		case "working":
 			seenWork = true
 		case "permission", "question", "done":
+			last := lastMessage(h, c.Pane)
+			// only the host's own marker (a StopFailure finishes the chat as "Claude: <summary>: <error text>"), not a
+			// reply that merely quotes such text
+			if rest, ok := strings.CutPrefix(last, "Claude: "); c.Status == "done" && ok {
+				summary, text, _ := strings.Cut(rest, ": ")
+				if st := core.StateFromSummary(summary); st != "" {
+					fmt.Println(st)
+					fmt.Println(summary + " · " + text)
+					return
+				}
+			}
 			fmt.Println(c.Status)
-			fmt.Println(lastMessage(h, c.Pane))
+			fmt.Println(last)
 			return
 		case "idle":
 			if seenWork {
+				last := lastMessage(h, c.Pane)
+				if accountTrouble(last) || accountTrouble(screenText(h, c.Pane, 8)) {
+					return
+				}
 				fmt.Println("idle")
-				fmt.Println(lastMessage(h, c.Pane))
+				fmt.Println(last)
 				return
 			}
 		}
 		if time.Now().After(end) {
+			if accountTrouble(screenText(h, c.Pane, 8)) { // a chat without hooks shows the error on screen only
+				return
+			}
 			fmt.Println("timeout (" + c.Status + ")")
 			return
 		}
@@ -697,7 +754,11 @@ func nodes(asJSON bool) {
 			if l.IsLocal() {
 				loc = "local"
 			}
-			fmt.Printf("  launcher %s: %s [%s]%s\n", l.Kind, l.Label, loc, map[bool]string{true: " model " + l.Model}[l.Model != ""])
+			state := ""
+			if !l.Health.OK(time.Now()) {
+				state = " UNAVAILABLE: Claude " + l.Health.Summary(time.Local)
+			}
+			fmt.Printf("  launcher %s: %s [%s]%s%s\n", l.Kind, l.Label, loc, map[bool]string{true: " model " + l.Model}[l.Model != ""], state)
 		}
 		for _, m := range n.Models {
 			for _, x := range m.Models {

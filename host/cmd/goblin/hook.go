@@ -22,7 +22,9 @@ import (
 //	                                       question | done | ended, text = what to show
 //
 // It only acts inside a Goblin chat (GOBLIN_KIND set; the chat is GOBLIN_CHAT or tmux's TMUX_PANE), sends one small
-// request to this computer's Goblin and always exits 0 quickly, printing nothing.
+// request to this computer's Goblin and always exits 0 quickly, printing nothing. Exception (0.5.0): a Claude Code
+// session outside Goblin still reports how its turns end (finished / API error), because the Claude account it uses
+// is the same one Goblin's Claude chats use (usage limits, login, payment).
 func cmdHook(home string, args []string) {
 	defer func() { recover() }()
 	kind, chat := os.Getenv("GOBLIN_KIND"), os.Getenv("GOBLIN_CHAT")
@@ -36,12 +38,25 @@ func cmdHook(home string, args []string) {
 	if args[0] == "claude" {
 		var in map[string]any
 		json.NewDecoder(io.LimitReader(os.Stdin, 4<<20)).Decode(&in)
-		e = claudeEvent(in)
+		if kind == "" && str(in, "hook_event_name") == "Stop" {
+			e = server.HookEvent{Event: "done"} // outside Goblin: only "the account works"; no transcript reading
+		} else {
+			e = claudeEvent(in)
+		}
+		if kind == "" && e.Event != "failed" && e.Event != "done" {
+			return
+		}
 	} else if len(args) > 1 {
+		if kind == "" {
+			return
+		}
 		e = server.HookEvent{Event: args[1], Detail: strings.Join(args[2:], " ")}
 	}
-	if kind == "" || e.Event == "" {
+	if e.Event == "" {
 		return
+	}
+	if kind == "" {
+		chat = "" // not a Goblin chat: TMUX_PANE (if any) belongs to another tmux server
 	}
 	e.Chat, e.Kind, e.Harness = chat, kind, args[0]
 	if chat == "" { // the host finds the chat by its process (a chat started before GOBLIN_CHAT existed)
@@ -99,6 +114,15 @@ func claudeEvent(in map[string]any) server.HookEvent {
 			last = lastAssistantText(str(in, "transcript_path"))
 		}
 		return server.HookEvent{Event: "done", Title: "Finished", Detail: last}
+	case "StopFailure": // 0.5.0: the turn ended on an API error (usage limit, login, payment, overload, ...)
+		text := str(in, "last_assistant_message")
+		if text == "" {
+			text = fmt.Sprint(in["error_details"])
+		}
+		if text == "" || text == "<nil>" {
+			text = lastAssistantText(str(in, "transcript_path"))
+		}
+		return server.HookEvent{Event: "failed", Error: str(in, "error"), Detail: text}
 	case "SessionEnd":
 		return server.HookEvent{Event: "ended"}
 	}

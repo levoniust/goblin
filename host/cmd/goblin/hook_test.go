@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -57,5 +58,18 @@ func TestAncestors(t *testing.T) {
 	a := ancestors()
 	if len(a) < 2 || a[0] != os.Getpid() || a[1] != os.Getppid() {
 		t.Fatalf("ancestors %v (pid %d ppid %d)", a, os.Getpid(), os.Getppid())
+	}
+}
+
+// 0.5.0: Claude Code's StopFailure (the turn ended on an API error) becomes "failed" with the error type and text.
+func TestClaudeStopFailure(t *testing.T) {
+	e := claudeEvent(map[string]any{"hook_event_name": "StopFailure", "error": "rate_limit",
+		"last_assistant_message": "You've hit your 5-hour limit · resets 3pm (Europe/Berlin)"})
+	if e.Event != "failed" || e.Error != "rate_limit" || !strings.Contains(e.Detail, "5-hour limit") {
+		t.Fatalf("%+v", e)
+	}
+	e = claudeEvent(map[string]any{"hook_event_name": "StopFailure", "error": "billing_error", "error_details": "payment is past due"})
+	if e.Event != "failed" || e.Detail != "payment is past due" {
+		t.Fatalf("details as text: %+v", e)
 	}
 }
