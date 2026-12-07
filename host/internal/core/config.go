@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 )
 
-const Version = "0.5.0"
+const Version = "0.6.0"
 
 // API is the major version of the client API (docs/PROTOCOL.md). Changes inside one major version only add things;
 // a breaking change is API 2, and nodes keep serving API 1 for at least one release.
@@ -23,7 +23,7 @@ const API = 1
 var Features = []string{
 	"sessions", "keys", "screen", "term", "reader2", "fs", "launchers", "resume", "events",
 	"network", "approvals", "relay", "speedtest", "links", "linkproxy", "upload", "alerts", "status", "file", "models", "llm", "load", "board",
-	"health",
+	"health", "questions",
 }
 
 // Launcher is one entry of the "new chat" menu. Launchers are set per machine (the design rules).

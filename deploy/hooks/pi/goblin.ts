@@ -35,7 +35,7 @@ export default function (pi: any) {
       const p = spawn(bin, ["hook", "claude"], { stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
       p.on("error", () => {});
       p.stdin.on("error", () => {});
-      p.stdin.end(JSON.stringify({ hook_event_name: name, ...extra }));
+      p.stdin.end(JSON.stringify({ hook_event_name: name, goblin_ui: "pi", ...extra }));
     } catch {
       // never break Pi
     }

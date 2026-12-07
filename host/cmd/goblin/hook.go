@@ -43,6 +43,16 @@ func cmdHook(home string, args []string) {
 		} else {
 			e = claudeEvent(in)
 		}
+		// 0.6.0: the Kilo and Pi plugins send Claude-shaped events and say which program they are
+		e.UI = "claude-code"
+		if ui := str(in, "goblin_ui"); ui != "" {
+			e.UI = ui
+		}
+		for i := range e.Questions {
+			if e.UI == "kilo" && e.Questions[i].Multi {
+				e.Questions[i].Other = false // Kilo's typed extra in a multi-choice question: not driven by keys yet
+			}
+		}
 		if kind == "" && e.Event != "failed" && e.Event != "done" {
 			return
 		}
@@ -50,7 +60,7 @@ func cmdHook(home string, args []string) {
 		if kind == "" {
 			return
 		}
-		e = server.HookEvent{Event: args[1], Detail: strings.Join(args[2:], " ")}
+		e = server.HookEvent{Event: args[1], Detail: strings.Join(args[2:], " "), UI: args[0]}
 	}
 	if e.Event == "" {
 		return
@@ -106,7 +116,8 @@ func claudeEvent(in map[string]any) server.HookEvent {
 		case strings.Contains(strings.ToLower(msg), "permission"):
 			return server.HookEvent{Event: "permission", Title: "Needs permission", Detail: msg}
 		case strings.Contains(strings.ToLower(msg), "waiting for your input"):
-			return server.HookEvent{Event: "done", Title: "Waiting for you", Detail: msg}
+			// a reminder: while a question or permission prompt is open it must not close it (0.6.0)
+			return server.HookEvent{Event: "done", Title: "Waiting for you", Detail: msg, Idle: true}
 		}
 	case "Stop":
 		last := str(in, "last_assistant_message")
@@ -129,18 +140,36 @@ func claudeEvent(in map[string]any) server.HookEvent {
 	return server.HookEvent{}
 }
 
+// askEvent: a question dialog with ALL its questions (0.6.0; before, only the first one reached the app). Options,
+// Detail and Title stay filled from the first question for apps older than Switchboard 2.0.9.
 func askEvent(ti map[string]any) server.HookEvent {
 	e := server.HookEvent{Event: "question", Title: "Has a question"}
 	qs, _ := ti["questions"].([]any)
-	if len(qs) == 0 {
+	for _, x := range qs {
+		q, _ := x.(map[string]any)
+		if q == nil {
+			continue
+		}
+		multi, _ := q["multiSelect"].(bool)
+		if m, ok := q["multiple"].(bool); ok { // Kilo's name for it
+			multi = m
+		}
+		item := server.AskQuestion{Header: str(q, "header"), Question: str(q, "question"), Multi: multi, Other: true,
+			Options: []server.AlertOption{}}
+		opts, _ := q["options"].([]any)
+		for i, o := range opts {
+			om, _ := o.(map[string]any)
+			item.Options = append(item.Options, server.AlertOption{Key: fmt.Sprint(i + 1), Label: str(om, "label"),
+				Detail: str(om, "description")})
+		}
+		e.Questions = append(e.Questions, item)
+	}
+	if len(e.Questions) == 0 {
 		return e
 	}
-	q, _ := qs[0].(map[string]any)
-	e.Detail = str(q, "question")
-	opts, _ := q["options"].([]any)
-	for i, o := range opts {
-		om, _ := o.(map[string]any)
-		e.Options = append(e.Options, server.AlertOption{Key: fmt.Sprint(i + 1), Label: str(om, "label"), Detail: str(om, "description")})
+	e.Detail, e.Options = e.Questions[0].Question, e.Questions[0].Options
+	if len(e.Questions) > 1 {
+		e.Title = fmt.Sprintf("Has %d questions", len(e.Questions))
 	}
 	return e
 }

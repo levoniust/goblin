@@ -30,6 +30,10 @@ type HookEvent struct {
 	Options []AlertOption `json:"options,omitempty"`
 	PIDs    []int         `json:"pids,omitempty"`  // the hook's process and its parents, when Chat is unknown
 	Error   string        `json:"error,omitempty"` // event "failed" (0.5.0): Claude Code's StopFailure error type
+	// 0.6.0: every question of a question dialog, and which program drew it (claude-code | kilo | pi)
+	Questions []AskQuestion `json:"questions,omitempty"`
+	UI        string        `json:"ui,omitempty"`
+	Idle      bool          `json:"idle,omitempty"` // a "still waiting for you" reminder, not a new state
 }
 
 type AlertOption struct {
@@ -53,6 +57,11 @@ type Alert struct {
 	Answered string        `json:"answered,omitempty"`
 	Options  []AlertOption `json:"options"`
 	Host     string        `json:"host"`
+	// 0.6.0 (feature `questions`): every question with every choice, the dialog style (how answers become keys),
+	// and for permission prompts the real choices read off the screen
+	Questions     []AskQuestion `json:"questions,omitempty"`
+	UI            string        `json:"ui,omitempty"`
+	ScreenOptions []AlertOption `json:"screen_options,omitempty"`
 }
 
 type chatState struct {
@@ -124,6 +133,11 @@ func (a *alertStore) apply(e HookEvent, w term.Window, host string) (*Alert, boo
 		}
 		cs.Alert = 0
 	}
+	if e.Idle && cs.Alert != 0 {
+		// Claude Code's "waiting for your input" reminder (about a minute after a question or permission prompt):
+		// the question is still open; before 0.6.0 this closed it and the app lost the question
+		return nil, false
+	}
 	before := *cs
 	cs.At = time.Now()
 	switch e.Event {
@@ -149,7 +163,8 @@ func (a *alertStore) apply(e HookEvent, w term.Window, host string) (*Alert, boo
 	closeOpen()
 	a.next++
 	al := &Alert{ID: a.next, TS: float64(time.Now().UnixMilli()) / 1000, Pane: e.Chat, Window: w.ID, Name: w.Name, Kind: e.Kind,
-		Type: e.Event, Title: clip(e.Title, 120), Body: clip(e.Detail, 900), State: "open", Options: e.Options, Host: host}
+		Type: e.Event, Title: clip(e.Title, 120), Body: clip(e.Detail, 900), State: "open", Options: e.Options, Host: host,
+		Questions: e.Questions, UI: e.UI}
 	if al.Options == nil {
 		al.Options = []AlertOption{}
 	}
@@ -237,6 +252,17 @@ func (a *alertStore) forget(alive map[string]bool) {
 	}
 }
 
+// setQuestions keeps what was read off the screen, so the answer uses the same questions the app showed.
+func (a *alertStore) setQuestions(id int, qs []AskQuestion, ui string, screen []AlertOption) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, x := range a.list {
+		if x.ID == id && x.State == "open" {
+			x.Questions, x.UI, x.ScreenOptions = qs, ui, screen
+		}
+	}
+}
+
 func (a *alertStore) markAnswered(id int, key string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -309,21 +335,53 @@ func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) { writeJSON(
 func (s *Server) getAlert(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.Atoi(r.PathValue("aid"))
 	if a := s.alerts.get(id); a != nil {
+		if a.State == "open" {
+			before := len(a.Questions)
+			s.fromScreen(a)
+			if len(a.Questions) != before || len(a.ScreenOptions) > 0 {
+				s.alerts.setQuestions(a.ID, a.Questions, a.UI, a.ScreenOptions)
+			}
+		}
 		writeJSON(w, a)
 		return
 	}
 	http.NotFound(w, r)
 }
 
-// answerAlert presses the chosen key in the chat (a numbered choice in the harness's prompt).
+// answerAlert answers an open alert: `{answers: [{pick: [2], text: ""}, ...]}` (0.6.0: one answer per question, all
+// at once; the host presses the keys the dialog needs) or the old `{key}` (presses that one key).
 func (s *Server) answerAlert(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.Atoi(r.PathValue("aid"))
 	var in struct {
-		Key string `json:"key"`
+		Key     string    `json:"key"`
+		Answers []QAnswer `json:"answers"`
 	}
 	readBody(r, &in)
 	a := s.alerts.get(id)
-	if a == nil || a.State != "open" || in.Key == "" || len(in.Key) > 8 {
+	if a == nil || a.State != "open" {
+		http.Error(w, "nothing to answer", http.StatusConflict)
+		return
+	}
+	if len(in.Answers) > 0 {
+		if len(a.Questions) == 0 || a.UI == uiPi {
+			s.fromScreen(a)
+		}
+		st, err := answerSteps(a.UI, a.Questions, in.Answers)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if err := s.sendSteps(a.Pane, st); err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		sum := answerSummary(a.Questions, in.Answers)
+		s.alerts.markAnswered(id, sum)
+		s.ev.broadcast(map[string]any{"type": "status", "pane": a.Pane})
+		writeJSON(w, map[string]any{"ok": true, "answered": sum})
+		return
+	}
+	if in.Key == "" || len(in.Key) > 8 {
 		http.Error(w, "nothing to answer", http.StatusConflict)
 		return
 	}

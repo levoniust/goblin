@@ -73,3 +73,26 @@ func TestClaudeStopFailure(t *testing.T) {
 		t.Fatalf("details as text: %+v", e)
 	}
 }
+
+// 0.6.0: every question reaches the app (before: only the first), with multi-choice from Claude Code or Kilo.
+func TestAskEventAllQuestions(t *testing.T) {
+	e := askEvent(map[string]any{"questions": []any{
+		map[string]any{"header": "Color", "question": "Pick a color", "options": []any{map[string]any{"label": "Red"}, map[string]any{"label": "Green"}}},
+		map[string]any{"header": "Extras", "question": "Which extras?", "multiSelect": true, "options": []any{map[string]any{"label": "Cheese", "description": "yum"}}},
+		map[string]any{"question": "Kilo style", "multiple": true, "options": []any{}},
+	}})
+	if len(e.Questions) != 3 || e.Title != "Has 3 questions" || e.Detail != "Pick a color" || len(e.Options) != 2 {
+		t.Fatalf("%+v", e)
+	}
+	if e.Questions[0].Multi || !e.Questions[1].Multi || !e.Questions[2].Multi || e.Questions[1].Options[0].Detail != "yum" ||
+		e.Questions[1].Header != "Extras" || !e.Questions[0].Other {
+		t.Fatalf("%+v", e.Questions)
+	}
+	if one := askEvent(map[string]any{"questions": []any{map[string]any{"question": "Only"}}}); one.Title != "Has a question" {
+		t.Fatalf("%+v", one)
+	}
+	n := claudeEvent(map[string]any{"hook_event_name": "Notification", "message": "Claude is waiting for your input"})
+	if n.Event != "done" || !n.Idle {
+		t.Fatalf("reminder %+v", n)
+	}
+}

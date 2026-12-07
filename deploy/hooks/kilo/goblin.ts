@@ -30,7 +30,7 @@ export const GoblinPlugin = async () => {
       const p = spawn(bin, ["hook", "claude"], { stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
       p.on("error", () => {});
       p.stdin.on("error", () => {});
-      p.stdin.end(JSON.stringify({ hook_event_name: name, ...extra }));
+      p.stdin.end(JSON.stringify({ hook_event_name: name, goblin_ui: "kilo", ...extra }));
     } catch {
       // never break Kilo
     }
@@ -57,11 +57,14 @@ export const GoblinPlugin = async () => {
           const what = p.title ?? p.permission ?? p.type ?? "a tool";
           to("permission", "PermissionRequest", { tool_name: String(p.permission ?? p.type ?? "tool"), tool_input: { description: String(what) } });
         } else if (t === "question.asked") {
-          const q = (p.questions ?? [])[0] ?? {};
-          to("question", "PreToolUse", {
-            tool_name: "AskUserQuestion",
-            tool_input: { questions: [{ question: q.question ?? q.header ?? "", options: (q.options ?? []).map((o: any) => ({ label: o.label, description: o.description })) }] },
-          });
+          // every question (Goblin 0.6.0: the app answers them all at once)
+          const questions = (p.questions ?? []).map((q: any) => ({
+            header: q.header ?? "",
+            question: q.question ?? q.header ?? "",
+            multiple: q.multiple === true,
+            options: (q.options ?? []).map((o: any) => ({ label: o.label, description: o.description })),
+          }));
+          to("question", "PreToolUse", { tool_name: "AskUserQuestion", tool_input: { questions } });
         } else if (t === "permission.replied" || t === "question.replied") {
           state = "";
           to("working", "PostToolUse");
