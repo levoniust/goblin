@@ -175,3 +175,19 @@ func TestIdleReminderKeepsQuestion(t *testing.T) {
 		t.Fatalf("state %s", got.State)
 	}
 }
+
+// The question from PreToolUse stays the one open alert when PermissionRequest and the Notification reminder follow.
+func TestQuestionSurvivesFollowUps(t *testing.T) {
+	a := newAlertStore(t.TempDir())
+	qs := []AskQuestion{{Question: "x", Options: opts("A", "B")}, {Question: "y", Options: opts("C", "D")}}
+	q, _ := a.apply(HookEvent{Chat: "%2", Event: "question", Questions: qs, UI: uiClaude}, term.Window{}, "h")
+	if al, _ := a.apply(HookEvent{Chat: "%2", Event: "question", Questions: qs, UI: uiClaude}, term.Window{}, "h"); al != nil {
+		t.Fatal("PermissionRequest made a second alert")
+	}
+	if al, _ := a.apply(HookEvent{Chat: "%2", Event: "permission", Title: "Needs permission", Idle: true}, term.Window{}, "h"); al != nil {
+		t.Fatal("the reminder replaced the question")
+	}
+	if _, _, p := a.view("%2"); p == nil || p.ID != q.ID || len(p.Questions) != 2 {
+		t.Fatalf("%+v", p)
+	}
+}

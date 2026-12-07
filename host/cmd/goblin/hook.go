@@ -109,12 +109,18 @@ func claudeEvent(in map[string]any) server.HookEvent {
 	case "PostToolUse":
 		return server.HookEvent{Event: "working"}
 	case "PermissionRequest":
+		// Claude Code asks permission for its own question tool right after PreToolUse: the same question (0.6.0;
+		// before, this replaced the question with an "Allow AskUserQuestion?" prompt and a guessed Yes / No)
+		if tool == "AskUserQuestion" {
+			return askEvent(ti)
+		}
 		return server.HookEvent{Event: "permission", Title: "Allow " + tool + "?", Detail: toolSummary(ti)}
 	case "Notification":
 		msg := str(in, "message")
 		switch {
 		case strings.Contains(strings.ToLower(msg), "permission"):
-			return server.HookEvent{Event: "permission", Title: "Needs permission", Detail: msg}
+			// a reminder of the prompt already shown (PermissionRequest / AskUserQuestion): it must not replace it
+			return server.HookEvent{Event: "permission", Title: "Needs permission", Detail: msg, Idle: true}
 		case strings.Contains(strings.ToLower(msg), "waiting for your input"):
 			// a reminder: while a question or permission prompt is open it must not close it (0.6.0)
 			return server.HookEvent{Event: "done", Title: "Waiting for you", Detail: msg, Idle: true}

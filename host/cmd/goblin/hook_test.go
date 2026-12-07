@@ -96,3 +96,21 @@ func TestAskEventAllQuestions(t *testing.T) {
 		t.Fatalf("reminder %+v", n)
 	}
 }
+
+// Claude Code sends PreToolUse AND PermissionRequest for its question tool: both are the same question (0.6.0), and
+// its permission reminder (Notification) never replaces an open prompt.
+func TestAskUserQuestionPermissionIsTheQuestion(t *testing.T) {
+	ti := map[string]any{"questions": []any{map[string]any{"question": "Q1", "options": []any{map[string]any{"label": "A"}}},
+		map[string]any{"question": "Q2", "options": []any{}}}}
+	p := claudeEvent(map[string]any{"hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion", "tool_input": ti})
+	if p.Event != "question" || len(p.Questions) != 2 {
+		t.Fatalf("%+v", p)
+	}
+	if b := claudeEvent(map[string]any{"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": map[string]any{"command": "ls"}}); b.Event != "permission" || b.Idle {
+		t.Fatalf("%+v", b)
+	}
+	n := claudeEvent(map[string]any{"hook_event_name": "Notification", "message": "Claude needs your permission to use AskUserQuestion"})
+	if n.Event != "permission" || !n.Idle {
+		t.Fatalf("%+v", n)
+	}
+}
