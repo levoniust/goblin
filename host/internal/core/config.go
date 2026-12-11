@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 )
 
-const Version = "0.6.0"
+const Version = "0.6.1"
 
 // API is the major version of the client API (docs/PROTOCOL.md). Changes inside one major version only add things;
 // a breaking change is API 2, and nodes keep serving API 1 for at least one release.
@@ -89,6 +89,9 @@ type Config struct {
 	Launchers       []Launcher `json:"launchers" yaml:"launchers"`
 	// Models: extra model servers to list besides the ones found on this computer's usual ports (e.g. a LAN box).
 	Models []ModelEndpoint `json:"models,omitempty" yaml:"models,omitempty"`
+	// AutoPrefer: ids of this computer's models that "auto" routing picks first while they have a free slot
+	// (e.g. the house model); the others still take requests when these are full, stopped or can't take the input.
+	AutoPrefer []string `json:"auto_prefer,omitempty" yaml:"auto_prefer,omitempty"`
 	// Links: web pages the app can show, shared through /api/info (e.g. "vigil": "http://192.168.1.20:30300").
 	Links map[string]string `json:"links,omitempty" yaml:"links,omitempty"`
 

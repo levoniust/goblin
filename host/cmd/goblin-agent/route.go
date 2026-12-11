@@ -28,8 +28,9 @@ type candidate struct {
 	AC        bool     `json:"ac"`
 	Busy      int      `json:"busy"`
 	Slots     int      `json:"slots,omitempty"`
-	GPUUtil   int      `json:"gpu_util"`         // busiest GPU on that computer, percent
-	Inputs    []string `json:"inputs,omitempty"` // text, image, audio, video (nil = unknown)
+	GPUUtil   int      `json:"gpu_util"`            // busiest GPU on that computer, percent
+	Inputs    []string `json:"inputs,omitempty"`    // text, image, audio, video (nil = unknown)
+	Preferred bool     `json:"preferred,omitempty"` // in its node's auto_prefer
 	Score     int      `json:"score"`
 }
 
@@ -55,6 +56,7 @@ type modelServer struct {
 	Models []struct {
 		ID, State string
 		Inputs    []string
+		Preferred bool
 	}
 }
 
@@ -128,7 +130,7 @@ func candidatesOf(r hostRef, ms []modelServer, ld nodeLoad) []candidate {
 		}
 		for _, x := range m.Models {
 			out = append(out, candidate{host: r, Host: r.Name, Server: m.Name, Model: x.ID, Up: m.Up, State: x.State,
-				Accepting: ld.Accepting, AC: ld.AC, Busy: busy, Slots: slots, GPUUtil: gpu, Inputs: x.Inputs})
+				Accepting: ld.Accepting, AC: ld.AC, Busy: busy, Slots: slots, GPUUtil: gpu, Inputs: x.Inputs, Preferred: x.Preferred})
 		}
 	}
 	return out
@@ -144,6 +146,9 @@ func score(c candidate, model string, fuzzy bool) int {
 			return -1
 		}
 		s = 1000
+		if c.Preferred {
+			s += 200 // the house model (auto_prefer) wins while it has a free slot; full (-220 at 2 busy of 2) or stopped, others win
+		}
 	case strings.EqualFold(c.Model, model):
 		s = 1000
 	case fuzzy && strings.Contains(strings.ToLower(c.Model), strings.ToLower(model)):

@@ -8,12 +8,13 @@ import (
 // Live holds the settings that change while Goblin runs (goblin.yaml is reloaded on save). Readers take one snapshot
 // with cfg.Live() and never see half an update. Everything else in Config needs a restart.
 type Live struct {
-	Launchers []Launcher
-	Links     map[string]string
-	Models    []ModelEndpoint
-	Roots     []string
-	PreferHub bool
-	NeverHub  bool
+	Launchers  []Launcher
+	Links      map[string]string
+	Models     []ModelEndpoint
+	AutoPrefer []string
+	Roots      []string
+	PreferHub  bool
+	NeverHub   bool
 }
 
 // Live returns the current snapshot of the reloadable settings.
@@ -26,7 +27,7 @@ func (c *Config) Live() *Live {
 }
 
 func (c *Config) snapshot() *Live {
-	return &Live{Launchers: slices.Clone(c.Launchers), Links: maps.Clone(c.Links), Models: slices.Clone(c.Models), Roots: slices.Clone(c.Roots),
+	return &Live{Launchers: slices.Clone(c.Launchers), Links: maps.Clone(c.Links), Models: slices.Clone(c.Models), AutoPrefer: slices.Clone(c.AutoPrefer), Roots: slices.Clone(c.Roots),
 		PreferHub: c.PreferHub, NeverHub: c.NeverHub}
 }
 
@@ -43,6 +44,9 @@ func (c *Config) Apply(n *Config) (changed, needRestart []string) {
 	}
 	if yamlValue(old.Models) != yamlValue(nl.Models) {
 		changed = append(changed, "models")
+	}
+	if yamlValue(old.AutoPrefer) != yamlValue(nl.AutoPrefer) {
+		changed = append(changed, "auto_prefer")
 	}
 	if yamlValue(old.Roots) != yamlValue(nl.Roots) {
 		changed = append(changed, "roots")

@@ -206,7 +206,7 @@ func nodeLine(root *yaml.Node, key string, idx int) int {
 var configTmpl = template.Must(template.New("cfg").Funcs(template.FuncMap{"y": yamlValue, "list": yamlBlock}).Parse(
 	`# Goblin node settings. A person or an AI may edit this file.
 # Check it after editing: ` + "`goblin config check`" + ` (or the Settings page of ` + "`goblin ui`" + `).
-# Saved changes to launchers, links, roots, prefer_hub and never_hub apply within a few seconds.
+# Saved changes to launchers, links, roots, auto_prefer, prefer_hub and never_hub apply within a few seconds.
 # Everything else (marked "restart" where it matters most) takes effect when Goblin restarts.
 # Every setting has a default: delete a line to go back to it.
 
@@ -239,6 +239,10 @@ chat_priority: {{y .ChatPriority}}
     url: {{y .URL}}
 {{if .Start}}    start: {{y .Start}}
 {{end}}{{end}}{{end}}
+# Models on this computer that "auto" routing picks first while they have a free slot (the house model); the others
+# still answer when these are busy, stopped or can't take the request's pictures/sound. Example:  auto_prefer: [qwen]
+auto_prefer:{{list .AutoPrefer}}
+
 # Web pages Switchboard can show; "vigil" is the Vigil tab. Example:  vigil: http://192.168.1.20:30300
 links:{{list .Links}}
 

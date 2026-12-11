@@ -87,7 +87,8 @@ func TestCandidatesOfAndSplitPin(t *testing.T) {
 	ms := []modelServer{{Name: "8080", Up: true, Models: []struct {
 		ID, State string
 		Inputs    []string
-	}{{"qwen", "loaded", []string{"text", "image"}}, {"llama3:8b", "", nil}}}}
+		Preferred bool
+	}{{"qwen", "loaded", []string{"text", "image"}, true}, {"llama3:8b", "", nil, false}}}}
 	ld := nodeLoad{Accepting: true, AC: true}
 	ld.GPUs = append(ld.GPUs, struct {
 		Name    string `json:"name"`
@@ -101,7 +102,7 @@ func TestCandidatesOfAndSplitPin(t *testing.T) {
 		Slots int    `json:"slots"`
 	}{"8080", 1, 4})
 	cs := candidatesOf(hostRef{ID: "x", Name: "Desktop"}, ms, ld)
-	if len(cs) != 2 || cs[0].Busy != 1 || cs[0].Slots != 4 || cs[0].GPUUtil != 40 {
+	if len(cs) != 2 || cs[0].Busy != 1 || cs[0].Slots != 4 || cs[0].GPUUtil != 40 || !cs[0].Preferred || cs[1].Preferred {
 		t.Fatalf("candidates %+v", cs)
 	}
 	if h, m := splitPin(cs, "desktop:llama3:8b"); h != "Desktop" || m != "llama3:8b" {
@@ -181,5 +182,33 @@ func TestRouteByNeed(t *testing.T) {
 		if c.Model == "rp" {
 			t.Fatal("rp model picked for auto")
 		}
+	}
+}
+
+func TestAutoPrefer(t *testing.T) {
+	text := []string{"text", "image"}
+	all := []candidate{
+		cand("Vault", "v", "omni", func(c *candidate) { c.Inputs = text }),
+		cand("Powerhouse", "p", "qwen4", func(c *candidate) { c.Inputs, c.Preferred, c.Slots, c.GPUUtil = text, true, 2, 30 }),
+	}
+	// preferred wins even when a little busier than an idle other model
+	all[1].Busy = 1
+	if cs, _, _ := routeFor(all, "auto", "", false, nil); cs[0].Model != "qwen4" {
+		t.Fatalf("auto with a free preferred slot: %v", cs[0].Model)
+	}
+	// every slot taken: the other model goes first
+	all[1].Busy = 2
+	if cs, _, _ := routeFor(all, "auto", "", false, nil); cs[0].Model != "omni" || cs[1].Model != "qwen4" {
+		t.Fatalf("auto with the preferred model full: %v", hosts(cs))
+	}
+	// stopped: the other model goes first
+	all[1].Busy, all[1].Up = 0, false
+	if cs, _, _ := routeFor(all, "auto", "", false, nil); cs[0].Model != "omni" {
+		t.Fatalf("auto with the preferred model stopped: %v", cs[0].Model)
+	}
+	// a named model ignores the preference
+	all[1].Up = true
+	if cs, _ := route(all, "omni", "", false); len(cs) != 1 || cs[0].Model != "omni" {
+		t.Fatalf("named: %v", hosts(cs))
 	}
 }

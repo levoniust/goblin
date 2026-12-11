@@ -33,6 +33,8 @@ type ModelInfo struct {
 	File  string `json:"file,omitempty"`
 	// Inputs: what the model takes (text, image, audio, video) when its server says so (0.4+); unknown = nil
 	Inputs []string `json:"inputs,omitempty"`
+	// Preferred: listed in this node's goblin.yaml auto_prefer, so "auto" routing picks it first (0.6.1+)
+	Preferred bool `json:"preferred,omitempty"`
 }
 
 // autoPorts: where local model servers usually listen.
@@ -186,5 +188,25 @@ func probeModels(ctx context.Context, name, base string) ModelServer {
 
 // GET /api/models → this node's model servers.
 func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, s.modelServers(r.Context()))
+	writeJSON(w, withPreferred(s.modelServers(r.Context()), s.cfg.Live().AutoPrefer))
+}
+
+// withPreferred marks the auto_prefer models on a copy (the cached list is shared, and auto_prefer reloads live).
+func withPreferred(list []ModelServer, prefer []string) []ModelServer {
+	if len(prefer) == 0 {
+		return list
+	}
+	out := make([]ModelServer, len(list))
+	for i, m := range list {
+		m.Models = append([]ModelInfo(nil), m.Models...)
+		for j := range m.Models {
+			for _, p := range prefer {
+				if strings.EqualFold(m.Models[j].ID, p) {
+					m.Models[j].Preferred = true
+				}
+			}
+		}
+		out[i] = m
+	}
+	return out
 }

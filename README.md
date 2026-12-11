@@ -26,7 +26,7 @@ talks to Goblin only through the documented client API, so either can be upgrade
   has the model and is least busy right now (running requests, GPU use, mains power); when that one fails before
   answering, the next one tries. `HOST/MODEL` picks one computer; `goblin-agent pause HOST` takes a computer out of
   automatic routing (e.g. while you play a game on it), `goblin-agent route MODEL` shows where a request would go. Pictures and sound go to a model that takes them
-  (`ask auto --image F`, or any gateway request with images/audio).
+  (`ask auto --image F`, or any gateway request with images/audio). `auto_prefer` in goblin.yaml names a house model that `auto` picks first while it has a free slot.
 - **Files both ways.** Pictures from the phone land in the computer's `uploads` folder and their path goes into the chat;
   files a chat mentions can be opened read-only from the app.
 - **Security.** Every request is signed by a device key and pinned to the computer's certificate. New computers and
