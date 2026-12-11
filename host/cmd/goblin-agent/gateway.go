@@ -149,8 +149,9 @@ func gateway(port int) {
 	http.Serve(ln, gatewayHandler())
 }
 
-// orchestrate: the orchestrator launcher. Starts the gateway, writes DIR/kilo.json so Kilo's /model lists every model
-// on the network, then runs Kilo in DIR (local only) and exits with it.
+// orchestrate: the orchestrator launcher. Starts the gateway, writes DIR/kilo.json and DIR/opencode.json so the harness's
+// /model lists every model on the network, then runs the harness in DIR (local only) and exits with it. The harness is
+// Kilo Code, or OpenCode when GOBLIN_HARNESS=opencode (0.6.2+; OpenCode is the project Kilo forked, same config shape).
 func orchestrate(dir string, kiloArgs []string) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -174,11 +175,18 @@ func orchestrate(dir string, kiloArgs []string) {
 			"models":  models,
 		}},
 	}
-	b, _ := json.MarshalIndent(cfg, "", "  ")
-	if err := os.WriteFile(filepath.Join(dir, "kilo.json"), b, 0o644); err != nil {
-		die("%v", err)
+	harness := "kilo"
+	if h := os.Getenv("GOBLIN_HARNESS"); h == "opencode" {
+		harness = h
 	}
-	k := exec.Command("kilo", append(kiloArgs, dir)...)
+	for file, schema := range map[string]string{"kilo.json": "https://app.kilo.ai/config.json", "opencode.json": "https://opencode.ai/config.json"} {
+		cfg["$schema"] = schema
+		b, _ := json.MarshalIndent(cfg, "", "  ")
+		if err := os.WriteFile(filepath.Join(dir, file), b, 0o644); err != nil {
+			die("%v", err)
+		}
+	}
+	k := exec.Command(harness, append(kiloArgs, dir)...)
 	k.Dir = dir
 	k.Stdin, k.Stdout, k.Stderr = os.Stdin, os.Stdout, os.Stderr
 	k.Env = append(os.Environ(), "GOBLIN_LOCAL_ONLY=1")
@@ -190,7 +198,7 @@ func orchestrate(dir string, kiloArgs []string) {
 	start := time.Now()
 	err = k.Run()
 	if err != nil && time.Since(start) < 5*time.Second {
-		die("kilo: %v", err)
+		die("%s: %v", harness, err)
 	}
 }
 
