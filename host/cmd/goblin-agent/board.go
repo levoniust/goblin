@@ -22,7 +22,8 @@ import (
 //   ask-tim QUESTION [--option A]... [--wait SECONDS]   wait for the answer; prints the option and the note
 //   question ID                  the answer to an earlier question (if any)
 //   board                        has this chat an open job? (for the plugin of `orchestrate`)
-//   finish --done T [--not-done T] [--needs T]   the job has ended: what is done, what is not, what the user must do
+//   finish --done T [--not-done T] [--needs T]   the job has ended: what is done, what is not, what the user must do;
+//                                closes the chats the orchestrator started for it, on every computer (helpers.go)
 // Helpers (new, wait, type, stop) appear on the board by themselves.
 // GOBLIN_NOTIFY = a program run as `PROGRAM TITLE MESSAGE` for questions, failed steps and the end (a phone push).
 
@@ -268,6 +269,9 @@ func boardCmd(a []string, opts []string, wait time.Duration) bool {
 			if open := b.openSteps(); open != "" {
 				die("not finished yet, these steps are still open on your user's screen: %s. Mark each one (goblin-agent step N done|failed|skipped \"...\"), or say what is missing with --not-done", open)
 			}
+		}
+		if os.Getenv("GOBLIN_KIND") == "orchestrator" {
+			closeHelpers(endReport["not-done"] != "")
 		}
 		boardOp(map[string]any{"op": "close", "result": map[string]string{"done": endReport["done"], "not_done": endReport["not-done"], "needs": endReport["needs"]}})
 		msg := endReport["done"]

@@ -27,6 +27,7 @@
 //	                                             every network model + OpenCode in DIR (local only);
 //	                                             GOBLIN_HARNESS=kilo uses Kilo Code and kilo.json instead
 //	--local-only (or GOBLIN_LOCAL_ONLY=1)        never start a launcher that is not on a local model
+//	--keep                                       new: a chat for the user, not a helper: `finish` does not close it
 //	--force                                      new: start a Claude launcher even when its account is marked as not
 //	                                             working (usage limit, login, payment); without it: exit 5
 //	goblin-agent type HOST CHAT TEXT...          type TEXT and press Enter
@@ -247,6 +248,9 @@ var localOnly = os.Getenv("GOBLIN_LOCAL_ONLY") == "1"
 // new --force: start a launcher whose account is marked as not working
 var force bool
 
+// new --keep: a chat for the user, not a helper of this job: `finish` leaves it open
+var keep bool
+
 // flags pulls --local-only and --prompt TEXT out of the arguments (they may come anywhere).
 var system string
 
@@ -280,6 +284,8 @@ func flags(in []string) (args []string, prompt string, asJSON bool) {
 			localOnly = true
 		case "--force":
 			force = true
+		case "--keep":
+			keep = true
 		case "--json":
 			asJSON = true
 		case "--option":
@@ -459,6 +465,9 @@ func main() {
 		}
 	case "new":
 		need(3)
+		if !keep && os.Getenv("GOBLIN_KIND") == "orchestrator" && noJob() {
+			die(`no job is open, so this helper would never be closed. First: goblin-agent plan "<goal>" -- "<step>" ... (a chat your user asked for, to use themselves: add --keep)`)
+		}
 		h := findHost(a[1])
 		var ls []core.Launcher
 		if err := call(h, "GET", "/api/launchers", nil, &ls); err != nil {
@@ -489,7 +498,10 @@ func main() {
 				os.Exit(code)
 			}
 		}
-		body := map[string]any{"kind": a[2], "prompt": prompt, "by": me()}
+		body := map[string]any{"kind": a[2], "prompt": prompt}
+		if !keep {
+			body["by"] = me()
+		}
 		if len(a) > 3 {
 			body["name"] = a[3]
 		}
@@ -505,7 +517,9 @@ func main() {
 		if len(a) > 3 {
 			name = a[3]
 		}
-		reportHelper(h, made.ID, name, "working")
+		if !keep {
+			reportHelper(h, made.ID, name, "working")
+		}
 	case "type":
 		need(4)
 		// text first, Enter a moment later: TUIs (Claude Code) take long text as a paste and swallow an Enter sent with it
