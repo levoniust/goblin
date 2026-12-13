@@ -80,10 +80,14 @@ func missing(l core.Launcher, ms []modelServer) string {
 		return ""
 	}
 	var here []string
-	stopped := false
+	stopped, manual := false, false
 	for _, m := range ms {
 		for _, x := range m.Models {
 			if strings.EqualFold(x.ID, id) {
+				if m.Manual { // starting an agent on it would have the side effect the setting guards against
+					manual = true
+					continue
+				}
 				if m.Up || m.Startable {
 					return ""
 				}
@@ -94,6 +98,9 @@ func missing(l core.Launcher, ms []modelServer) string {
 		}
 	}
 	why := "its model " + id + " is not on this computer now"
+	if manual {
+		return "its model " + id + " is manual: only for a person who asks for it"
+	}
 	if stopped {
 		why = "its model " + id + " is stopped"
 	}
