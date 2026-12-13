@@ -116,6 +116,9 @@ func TestMissingModel(t *testing.T) {
 	if why := missing(core.Launcher{Model: "rp"}, append(ms, modelServer{Name: "rp", Up: true, Manual: true, Models: []serverModel{{ID: "rp"}}})); !strings.Contains(why, "manual") {
 		t.Fatal(why)
 	}
+	if why := missing(core.Launcher{Model: "laptop"}, []modelServer{{Name: "r", Startable: true}}); why != "" {
+		t.Fatal("a server that has not been started yet is not a missing model: " + why)
+	}
 	ms[1].Startable = true
 	for _, l := range []core.Launcher{{Model: "idle"}, {Model: "NEW"}, {Kind: "shell"}, {Command: "claude"}} {
 		if why := missing(l, ms); why != "" {

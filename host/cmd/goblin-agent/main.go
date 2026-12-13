@@ -774,6 +774,9 @@ func nodes(asJSON bool) {
 			if m.AliasOf != "" {
 				continue
 			}
+			if m.unseen() {
+				fmt.Printf("  model server %s: asleep, starts when a launcher or request needs it\n", m.Name)
+			}
 			for _, x := range m.Models {
 				busy := map[bool]string{true: ", MANUAL: only when your user asks for it by name"}[m.Manual]
 				if n.Load != nil && m.Up {

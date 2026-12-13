@@ -73,6 +73,9 @@ func rooms(ms []modelServer, ld *nodeLoad, ls []core.Launcher, cs []chat) []room
 	return out
 }
 
+// unseen: a server that starts on request and has not run yet, so its models are not known.
+func (m modelServer) unseen() bool { return !m.Up && m.Startable && !m.Manual && len(m.Models) == 0 }
+
 // missing: why the launcher's model can't run on this computer now ("" = it can, or the launcher names no model).
 func missing(l core.Launcher, ms []modelServer) string {
 	id := l.ModelID()
@@ -80,8 +83,9 @@ func missing(l core.Launcher, ms []modelServer) string {
 		return ""
 	}
 	var here []string
-	stopped, manual := false, false
+	stopped, manual, asleep := false, false, false
 	for _, m := range ms {
+		asleep = asleep || m.unseen()
 		for _, x := range m.Models {
 			if strings.EqualFold(x.ID, id) {
 				if m.Manual { // starting an agent on it would have the side effect the setting guards against
@@ -103,6 +107,9 @@ func missing(l core.Launcher, ms []modelServer) string {
 	}
 	if stopped {
 		why = "its model " + id + " is stopped"
+	}
+	if asleep && !stopped {
+		return "" // not started since this computer's Goblin did: what it has shows once a request starts it
 	}
 	if len(here) > 0 {
 		why += " (there is: " + strings.Join(here, ", ") + ")"
