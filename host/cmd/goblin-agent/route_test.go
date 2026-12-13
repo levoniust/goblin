@@ -84,11 +84,9 @@ func TestRouteTieBreakStable(t *testing.T) {
 }
 
 func TestCandidatesOfAndSplitPin(t *testing.T) {
-	ms := []modelServer{{Name: "8080", Up: true, Models: []struct {
-		ID, State string
-		Inputs    []string
-		Preferred bool
-	}{{"qwen", "loaded", []string{"text", "image"}, true}, {"llama3:8b", "", nil, false}}}}
+	ms := []modelServer{{Name: "8080", Up: true, Models: []serverModel{
+		{ID: "qwen", State: "loaded", Inputs: []string{"text", "image"}, Preferred: true}, {ID: "llama3:8b"}}},
+		{Name: "nas", Up: true, AliasOf: "8080", Models: []serverModel{{ID: "qwen"}}}}
 	ld := nodeLoad{Accepting: true, AC: true}
 	ld.GPUs = append(ld.GPUs, struct {
 		Name    string `json:"name"`

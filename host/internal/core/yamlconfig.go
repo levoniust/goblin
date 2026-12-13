@@ -234,13 +234,16 @@ chat_priority: {{y .ChatPriority}}
 #     - name: mirai
 #       url: http://192.168.1.30:8083
 #   start: a command that starts a server that is not running when a request comes (e.g. a laptop's router)
+#   manual: true = never picked automatically, only when asked for as HOST/model (e.g. a server that unloads another)
 {{if .Models}}models:
 {{range .Models}}  - name: {{y .Name}}
     url: {{y .URL}}
 {{if .Start}}    start: {{y .Start}}
+{{end}}{{if .Manual}}    manual: true
 {{end}}{{end}}{{end}}
 # Models on this computer that "auto" routing picks first while they have a free slot (the house model); the others
 # still answer when these are busy, stopped or can't take the request's pictures/sound. Example:  auto_prefer: [qwen]
+# A server's name or port works too and survives a model change:  auto_prefer: ["8080"]
 auto_prefer:{{list .AutoPrefer}}
 
 # Web pages Switchboard can show; "vigil" is the Vigil tab. Example:  vigil: http://192.168.1.20:30300

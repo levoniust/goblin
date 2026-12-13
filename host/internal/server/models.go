@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +28,14 @@ type ModelServer struct {
 	Models []ModelInfo `json:"models"`
 	Local  bool        `json:"local"`
 	Error  string      `json:"error,omitempty"`
+	// 0.7.0. AliasOf: a listed LAN address that only forwards to this computer's own server of that name (the same
+	// engine, so it adds no room). Manual: used only when a person asks for it by computer and model name, never by
+	// automatic routing or review. Startable: stopped, but a request starts it (`start:` in goblin.yaml).
+	AliasOf   string `json:"alias_of,omitempty"`
+	Manual    bool   `json:"manual,omitempty"`
+	Startable bool   `json:"startable,omitempty"`
+
+	path string // llama.cpp: full model path (tells two addresses of one engine)
 }
 
 type ModelInfo struct {
@@ -35,6 +47,8 @@ type ModelInfo struct {
 	Inputs []string `json:"inputs,omitempty"`
 	// Preferred: listed in this node's goblin.yaml auto_prefer, so "auto" routing picks it first (0.6.1+)
 	Preferred bool `json:"preferred,omitempty"`
+	// Slots: how many requests it runs at once, when the server says so (0.7.0+); 0 = unknown
+	Slots int `json:"slots,omitempty"`
 }
 
 // autoPorts: where local model servers usually listen.
@@ -44,8 +58,18 @@ type modelCache struct {
 	mu   sync.Mutex
 	at   time.Time
 	list []ModelServer
-	seen map[string]ModelServer // url -> last time it was up: a server that stops when idle still shows its models
+	seen map[string]seenServer // url -> as it was when last up
 }
+
+type seenServer struct {
+	ModelServer
+	at time.Time
+}
+
+// keepStopped: a server that went away keeps its models (state "stopped") this long, so a restart doesn't make them
+// vanish; after that they are gone from the registry. Servers with a `start:` command keep them: they can come back
+// on request. (12-12: models deleted days ago were still offered to the orchestrator.)
+const keepStopped = 10 * time.Minute
 
 func (s *Server) modelServers(ctx context.Context) []ModelServer {
 	s.models.mu.Lock()
@@ -53,14 +77,17 @@ func (s *Server) modelServers(ctx context.Context) []ModelServer {
 	if time.Since(s.models.at) < 15*time.Second && s.models.list != nil {
 		return s.models.list
 	}
-	type ep struct{ name, url string }
+	type ep struct {
+		name, url         string
+		manual, startable bool
+	}
 	var eps []ep
 	seen := map[string]bool{}
 	for _, m := range s.cfg.Live().Models {
 		u := strings.TrimRight(m.URL, "/")
 		if u != "" && !seen[u] {
 			seen[u] = true
-			eps = append(eps, ep{m.Name, u})
+			eps = append(eps, ep{m.Name, u, m.Manual, strings.TrimSpace(m.Start) != ""})
 		}
 	}
 	for _, p := range autoPorts {
@@ -69,7 +96,7 @@ func (s *Server) modelServers(ctx context.Context) []ModelServer {
 		}
 		u := fmt.Sprintf("http://127.0.0.1:%d", p)
 		if !seen[u] {
-			eps = append(eps, ep{"", u})
+			eps = append(eps, ep{url: u})
 		}
 	}
 	out := make([]ModelServer, len(eps))
@@ -79,19 +106,23 @@ func (s *Server) modelServers(ctx context.Context) []ModelServer {
 		go func(i int, e ep) {
 			defer wg.Done()
 			out[i] = probeModels(ctx, e.name, e.url)
+			out[i].Manual, out[i].Startable = e.manual, e.startable
 		}(i, e)
 	}
 	wg.Wait()
 	list := []ModelServer{}
 	if s.models.seen == nil {
-		s.models.seen = map[string]ModelServer{}
+		s.models.seen = map[string]seenServer{}
 	}
 	for i, m := range out {
 		if m.Up {
-			s.models.seen[m.URL] = m
-		} else if old, ok := s.models.seen[m.URL]; ok {
+			s.models.seen[m.URL] = seenServer{m, time.Now()}
+		} else if was, ok := s.models.seen[m.URL]; ok && !m.Startable && time.Since(was.at) > keepStopped {
+			delete(s.models.seen, m.URL)
+		} else if ok {
 			// was up before (e.g. a router that stops when idle): keep its name and models, marked stopped
-			old.Up, old.Error = false, m.Error
+			old := was.ModelServer
+			old.Up, old.Error, old.Manual, old.Startable = false, m.Error, m.Manual, m.Startable
 			old.Models = append([]ModelInfo(nil), old.Models...)
 			for j := range old.Models {
 				old.Models[j].State = "stopped"
@@ -102,8 +133,48 @@ func (s *Server) modelServers(ctx context.Context) []ModelServer {
 			list = append(list, m)
 		}
 	}
+	markAliases(list)
 	s.models.list, s.models.at = list, time.Now()
 	return list
+}
+
+// markAliases: a listed address on another machine that serves exactly what a server on this computer serves (same
+// model file, context, slots and ids) forwards here: one engine, not two.
+func markAliases(list []ModelServer) {
+	for i := range list {
+		a := &list[i]
+		if !a.Up || a.path == "" || isLoopback(a.URL) {
+			continue
+		}
+		for _, b := range list {
+			if b.Up && isLoopback(b.URL) && a.path == b.path && slices.EqualFunc(a.Models, b.Models, func(x, y ModelInfo) bool {
+				return x.ID == y.ID && x.Ctx == y.Ctx && x.Slots == y.Slots
+			}) {
+				a.AliasOf = b.Name
+				break
+			}
+		}
+	}
+}
+
+func isLoopback(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(u.Hostname())
+	return u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback())
+}
+
+// argInt: the value of a numeric option in a llama.cpp command line (a router lists each model's).
+func argInt(args []string, names ...string) int {
+	for i := 0; i+1 < len(args); i++ {
+		if slices.Contains(names, args[i]) {
+			n, _ := strconv.Atoi(args[i+1])
+			return max(n, 0)
+		}
+	}
+	return 0
 }
 
 func getJSON(ctx context.Context, url string, v any) error {
@@ -130,7 +201,8 @@ func probeModels(ctx context.Context, name, base string) ModelServer {
 		Data []struct {
 			ID     string `json:"id"`
 			Status *struct {
-				Value string `json:"value"`
+				Value string   `json:"value"`
+				Args  []string `json:"args"`
 			} `json:"status"`
 			Arch *struct {
 				Inputs []string `json:"input_modalities"`
@@ -160,6 +232,8 @@ func probeModels(ctx context.Context, name, base string) ModelServer {
 		}
 		if d.Status != nil {
 			router, mi.State = true, d.Status.Value
+			// from the model's command line, not /slots: that could wake a sleeping model
+			mi.Ctx, mi.Slots = argInt(d.Status.Args, "--ctx-size", "-c"), argInt(d.Status.Args, "--parallel", "-np")
 		}
 		m.Models = append(m.Models, mi)
 	}
@@ -169,15 +243,16 @@ func probeModels(ctx context.Context, name, base string) ModelServer {
 			NCtx int `json:"n_ctx"`
 		} `json:"default_generation_settings"`
 		Sleeping bool `json:"is_sleeping"`
+		Slots    int  `json:"total_slots"`
 	}
 	switch {
 	case router:
 		m.Kind = "llama.cpp-router"
 	case getJSON(ctx, base+"/props", &props) == nil && props.ModelPath != "":
-		m.Kind = "llama.cpp"
+		m.Kind, m.path = "llama.cpp", props.ModelPath
 		for i := range m.Models {
 			m.Models[i].Ctx, m.Models[i].File = props.Settings.NCtx, filepath.Base(props.ModelPath)
-			m.Models[i].State = "loaded"
+			m.Models[i].State, m.Models[i].Slots = "loaded", props.Slots
 			if props.Sleeping {
 				m.Models[i].State = "sleeping"
 			}
@@ -191,7 +266,8 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, withPreferred(s.modelServers(r.Context()), s.cfg.Live().AutoPrefer))
 }
 
-// withPreferred marks the auto_prefer models on a copy (the cached list is shared, and auto_prefer reloads live).
+// withPreferred marks the auto_prefer models (by model id, or every model of a server by its name, so the setting
+// survives a model change) on a copy (the cached list is shared, and auto_prefer reloads live).
 func withPreferred(list []ModelServer, prefer []string) []ModelServer {
 	if len(prefer) == 0 {
 		return list
@@ -201,7 +277,7 @@ func withPreferred(list []ModelServer, prefer []string) []ModelServer {
 		m.Models = append([]ModelInfo(nil), m.Models...)
 		for j := range m.Models {
 			for _, p := range prefer {
-				if strings.EqualFold(m.Models[j].ID, p) {
+				if strings.EqualFold(m.Models[j].ID, p) || strings.EqualFold(m.Name, p) {
 					m.Models[j].Preferred = true
 				}
 			}
@@ -209,4 +285,24 @@ func withPreferred(list []ModelServer, prefer []string) []ModelServer {
 		out[i] = m
 	}
 	return out
+}
+
+// houseModel: the model a launcher with `model: auto` runs on: the first running auto_prefer model, else the first
+// running one that isn't manual; "" when none runs.
+func houseModel(list []ModelServer, prefer []string) string {
+	first := ""
+	for _, m := range withPreferred(list, prefer) {
+		if !m.Up || m.Manual || m.AliasOf != "" {
+			continue
+		}
+		for _, x := range m.Models {
+			if x.Preferred {
+				return x.ID
+			}
+			if first == "" {
+				first = x.ID
+			}
+		}
+	}
+	return first
 }

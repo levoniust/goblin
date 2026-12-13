@@ -6,14 +6,16 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"sort"
 	"strings"
 )
 
 // review (orchestrator v2, rec 3): a DIFFERENT model checks a worker's result: the task, the diff and the test output
 // go in, a verdict comes out, forced into JSON by the model server's grammar (response_format json_schema):
 //   {"verdict":"ok"|"fix","issues":["..."],"summary":"..."}
-// Reviewer = --model M, else the first of GOBLIN_REVIEWERS (comma list, best first) that is not --not MODEL and is on
-// the network. Exit 0 = ok, 4 = fix.
+// Reviewer = --model M, else picked from what is on the network right now (reviewers()). "same_model": true in the
+// answer means only the worker's own model was there: a fresh look, but not a second opinion. Exit 0 = ok, 4 = fix.
 //   goblin-agent review --task "..." [--diff FILE|-] [--tests FILE] [--not WORKER_MODEL] [--model M]
 
 var reviewSchema = map[string]any{
@@ -56,34 +58,69 @@ func readArg(path string, limit int) string {
 	return s
 }
 
+// sameModel: a and b name the same model ("Host/x", "goblin/x" and partial names count).
+func sameModel(a, b string) bool {
+	a, b = strings.ToLower(a[strings.LastIndex(a, "/")+1:]), strings.ToLower(b[strings.LastIndex(b, "/")+1:])
+	return a != "" && b != "" && (strings.Contains(a, b) || strings.Contains(b, a))
+}
+
+// reviewers: who can review, best first, from the live network: the names in prefer (GOBLIN_REVIEWERS, optional; ones
+// that are gone are skipped), then other models than the worker's (a house model first, then loaded and idle ones),
+// then the worker's own model with a fresh context. Never a manual or stopped model.
+func reviewers(all []candidate, not string, prefer []string) []candidate {
+	rank := func(c candidate) int {
+		if sameModel(c.Model, not) {
+			return 1000
+		}
+		for i, p := range prefer {
+			if sameModel(c.Model, p) {
+				return i
+			}
+		}
+		return 500
+	}
+	var out []candidate
+	for _, c := range all {
+		if c.Manual || !c.usable() || !c.Accepting {
+			continue
+		}
+		c.Score = score(c, c.Model, false)
+		if c.Preferred {
+			c.Score += 200
+		}
+		out = append(out, c)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if a, b := rank(out[i]), rank(out[j]); a != b {
+			return a < b
+		}
+		if out[i].Score != out[j].Score {
+			return out[i].Score > out[j].Score
+		}
+		return out[i].host.ID < out[j].host.ID
+	})
+	return out
+}
+
 func pickReviewer(model, not string) []candidate {
 	all := survey()
-	if model != "" {
-		pin := ""
-		if i := strings.Index(model, "/"); i > 0 {
-			pin, model = model[:i], model[i+1:]
-		}
-		cs, skipped := route(all, model, pin, true)
+	if model == "" || model == "auto" {
+		cs := reviewers(all, not, strings.FieldsFunc(os.Getenv("GOBLIN_REVIEWERS"), func(r rune) bool { return r == ',' || r == ' ' }))
 		if len(cs) == 0 {
-			die("%v", noRoute(model, skipped))
+			die("no model on the network can review right now (goblin-agent nodes)")
 		}
 		return cs
 	}
-	list := os.Getenv("GOBLIN_REVIEWERS")
-	if list == "" {
-		die("no reviewer: pass --model M or set GOBLIN_REVIEWERS (best first, comma separated)")
+	pin := ""
+	if i := strings.Index(model, "/"); i > 0 {
+		pin, model = model[:i], model[i+1:]
 	}
-	for _, m := range strings.Split(list, ",") {
-		m = strings.TrimSpace(m)
-		if m == "" || (not != "" && (strings.EqualFold(m, not) || strings.Contains(strings.ToLower(not), strings.ToLower(m)))) {
-			continue
-		}
-		if cs, _ := route(all, m, "", true); len(cs) > 0 {
-			return cs
-		}
+	cs, skipped := route(all, model, pin, true)
+	cs = slices.DeleteFunc(cs, func(c candidate) bool { return c.Manual })
+	if len(cs) == 0 {
+		die("%v (leave --model out to let Goblin pick)", noRoute(model, skipped, all...))
 	}
-	die("no reviewer from GOBLIN_REVIEWERS (%s) other than %q is on the network", list, not)
-	return nil
+	return cs
 }
 
 type verdict struct {
@@ -117,18 +154,43 @@ func review(task, diffPath, testsPath, not, model string) {
 	user := "TASK:\n" + task + "\n\nDIFF:\n" + orNone(readArg(diffPath, 60000)) + "\n\nTEST OUTPUT:\n" + orNone(readArg(testsPath, 12000))
 	cs := pickReviewer(model, not)
 	msgs := []map[string]string{{"role": "system", "content": reviewSystem}, {"role": "user", "content": user}}
-	resp, used, err := tryRoute(context.Background(), cs, "chat/completions", func(c candidate) []byte {
+	var v verdict
+	var used candidate
+	var err error
+	for i, c := range fitting(cs, len(user)) { // a reviewer that fails, can't take the size or gives no verdict: the next one
+		if i == 4 {
+			break
+		}
+		if v, err = reviewWith(c, msgs); err == nil {
+			used = c
+			break
+		}
+		fmt.Fprintf(os.Stderr, "(%v)\n", err)
+	}
+	if err != nil {
+		die("no reviewer gave a verdict")
+	}
+	b, _ := json.Marshal(map[string]any{"verdict": v.Verdict, "issues": v.Issues, "summary": v.Summary, "reviewer": used.Model + " on " + used.Host,
+		"same_model": sameModel(used.Model, not)})
+	fmt.Println(string(b))
+	if v.Verdict == "fix" {
+		os.Exit(4)
+	}
+}
+
+func reviewWith(c candidate, msgs []map[string]string) (v verdict, err error) {
+	resp, _, err := tryRoute(context.Background(), []candidate{c}, "chat/completions", func(c candidate) []byte {
 		b, _ := json.Marshal(map[string]any{"model": c.Model, "messages": msgs, "stream": false, "temperature": 0.2,
 			"response_format": map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "review", "schema": reviewSchema}}})
 		return b
 	}, func(c candidate) { fmt.Fprintf(os.Stderr, "(review by %s on %s)\n", c.Model, c.Host) })
 	if err != nil {
-		die("%v", err)
+		return v, err
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode/100 != 2 {
-		die("%s on %s: %d %s", used.Model, used.Host, resp.StatusCode, strings.TrimSpace(string(data)))
+		return v, fmt.Errorf("%s on %s: %d %.300s", c.Model, c.Host, resp.StatusCode, strings.TrimSpace(string(data)))
 	}
 	var out struct {
 		Choices []struct {
@@ -137,17 +199,12 @@ func review(task, diffPath, testsPath, not, model string) {
 	}
 	json.Unmarshal(data, &out)
 	if len(out.Choices) == 0 {
-		die("no answer from %s", used.Model)
+		return v, fmt.Errorf("no answer from %s on %s", c.Model, c.Host)
 	}
-	v, err := parseVerdict(out.Choices[0].Message.Content)
-	if err != nil {
-		die("%s did not return a verdict (%v): %.300s", used.Model, err, out.Choices[0].Message.Content)
+	if v, err = parseVerdict(out.Choices[0].Message.Content); err != nil {
+		return v, fmt.Errorf("%s on %s did not return a verdict (%v): %.300s", c.Model, c.Host, err, out.Choices[0].Message.Content)
 	}
-	b, _ := json.Marshal(map[string]any{"verdict": v.Verdict, "issues": v.Issues, "summary": v.Summary, "reviewer": used.Model + " on " + used.Host})
-	fmt.Println(string(b))
-	if v.Verdict == "fix" {
-		os.Exit(4)
-	}
+	return v, nil
 }
 
 func orNone(s string) string {

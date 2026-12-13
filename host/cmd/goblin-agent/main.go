@@ -455,7 +455,7 @@ func main() {
 		for _, l := range ls {
 			// 0.5.0: a Claude account that can't work right now (limit, login, payment): pick another, exit 5
 			if l.Kind == a[2] && !force && !l.Health.OK(time.Now()) {
-				fmt.Fprintf(os.Stderr, "goblin-agent: %s on %s is unavailable: Claude %s (%s). Use another Claude account, else Qwen (--force starts it anyway)\n",
+				fmt.Fprintf(os.Stderr, "goblin-agent: %s on %s is unavailable: Claude %s (%s). Use another Claude account, else a local model (--force starts it anyway)\n",
 					a[2], h.Name, l.Health.Summary(time.Local), l.Health.Detail)
 				os.Exit(5)
 			}
@@ -469,6 +469,12 @@ func main() {
 			}
 			if !ok {
 				die("%s on %s is not a local-model launcher (local only)", a[2], h.Name)
+			}
+		}
+		if !force { // 0.7.0: its model must be there, with a free place
+			if why, code := blocked(h, ls, a[2]); why != "" {
+				fmt.Fprintf(os.Stderr, "goblin-agent: %s on %s: %s. See `goblin-agent nodes` (--force starts it anyway)\n", a[2], h.Name, why)
+				os.Exit(code)
 			}
 		}
 		body := map[string]any{"kind": a[2], "prompt": prompt, "by": me()}
@@ -538,6 +544,7 @@ func me() string {
 
 type chat struct {
 	ID, Pane, Name, Status, Last string
+	Kind, By                     string
 	Pending                      *struct{ Body string }
 }
 
@@ -660,17 +667,11 @@ type nodeInfo struct {
 		Battery int  `json:"battery"`
 	} `json:"power"`
 	Launchers []core.Launcher `json:"launchers"`
-	Models    []struct {
-		Name, URL string
-		Up        bool
-		Models    []struct {
-			ID, State string
-			Ctx       int
-		}
-	} `json:"models"`
-	Busy  int       `json:"busy"`
-	Chats int       `json:"chats"`
-	Load  *nodeLoad `json:"load,omitempty"` // model servers' load, GPUs, routed work on/off (nodes 0.3+)
+	Models    []modelServer   `json:"models"`
+	Room      []room          `json:"room,omitempty"` // agent places per model (0.7.0)
+	Busy      int             `json:"busy"`
+	Chats     int             `json:"chats"`
+	Load      *nodeLoad       `json:"load,omitempty"` // model servers' load, GPUs, routed work on/off (nodes 0.3+)
 }
 
 // nodes: what every computer can do right now (the orchestrator's planning input).
@@ -710,6 +711,9 @@ func nodes(asJSON bool) {
 			}
 			if cs, err := chats(&r); err == nil {
 				n.Chats = len(cs)
+				if n.Models != nil {
+					n.Room = rooms(n.Models, n.Load, info.Launchers, cs)
+				}
 				for _, c := range cs {
 					if c.Status == "working" {
 						n.Busy++
@@ -758,15 +762,24 @@ func nodes(asJSON bool) {
 			if !l.Health.OK(time.Now()) {
 				state = " UNAVAILABLE: Claude " + l.Health.Summary(time.Local)
 			}
-			fmt.Printf("  launcher %s: %s [%s]%s%s\n", l.Kind, l.Label, loc, map[bool]string{true: " model " + l.Model}[l.Model != ""], state)
+			if why := missing(l, n.Models); n.Models != nil && why != "" {
+				state += " UNAVAILABLE: " + why
+			}
+			fmt.Printf("  launcher %s: %s [%s]%s%s\n", l.Kind, l.Label, loc, map[bool]string{true: " model " + l.ModelID()}[l.ModelID() != ""], state)
+		}
+		for _, r := range n.Room {
+			fmt.Printf("  room for agents on %s: %s\n", r.Model, r)
 		}
 		for _, m := range n.Models {
+			if m.AliasOf != "" {
+				continue
+			}
 			for _, x := range m.Models {
-				busy := ""
+				busy := map[bool]string{true: ", MANUAL: only when your user asks for it by name"}[m.Manual]
 				if n.Load != nil && m.Up {
 					for _, s := range n.Load.Servers {
 						if s.Name == m.Name {
-							busy = fmt.Sprintf(", %d running", s.Busy)
+							busy += fmt.Sprintf(", %d running", s.Busy)
 							if s.Slots > 0 {
 								busy += fmt.Sprintf(" of %d", s.Slots)
 							}
@@ -809,13 +822,14 @@ func ask(model, question string) {
 		}
 		needs = append(needs, a[0])
 	}
-	cs, skipped, swapped := routeFor(survey(), model, pin, true, needs)
+	all := survey()
+	cs, skipped, swapped := routeFor(all, model, pin, true, needs)
 	if len(cs) == 0 {
-		msg := noRoute(model, skipped).Error()
+		msg := noRoute(model, skipped, all...).Error()
 		if len(needs) > 0 {
 			msg += " that takes " + strings.Join(needs, " + ")
 		}
-		die("%s (goblin-agent nodes)", msg)
+		die("%s", msg)
 	}
 	if swapped {
 		fmt.Fprintf(os.Stderr, "(%s takes no %s: using %s instead)\n", model, strings.Join(needs, "/"), cs[0].Model)
@@ -865,14 +879,15 @@ func showRoute(model string, asJSON bool) {
 	if i := strings.Index(model, "/"); i > 0 {
 		pin, model = model[:i], model[i+1:]
 	}
-	cs, skipped := route(survey(), model, pin, true)
+	all := survey()
+	cs, skipped := route(all, model, pin, true)
 	if asJSON {
 		b, _ := json.MarshalIndent(map[string]any{"candidates": cs, "paused": skipped}, "", "  ")
 		fmt.Println(string(b))
 		return
 	}
 	if len(cs) == 0 {
-		die("%v", noRoute(model, skipped))
+		die("%v", noRoute(model, skipped, all...))
 	}
 	for i, c := range cs {
 		fmt.Printf("%d. %s on %s (server %s): score %d, %s, %d running%s, GPU %d%%%s\n", i+1, c.Model, c.Host, c.Server, c.Score,

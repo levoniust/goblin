@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,6 +29,9 @@ func gatewayModels() []string {
 	seen := map[string]bool{"auto": true}
 	for _, c := range survey() {
 		for _, id := range []string{c.Host + ":" + c.Model, c.Model} {
+			if c.Manual && id == c.Model {
+				continue // only by computer and name
+			}
 			if !seen[strings.ToLower(id)] {
 				seen[strings.ToLower(id)] = true
 				ids = append(ids, id)
@@ -70,17 +74,20 @@ func gatewayHandler() http.Handler {
 		all := survey()
 		pin, model := splitPin(all, want)
 		needs := needsOf(req)
-		cs, skipped, swapped := routeFor(all, model, pin, false, needs)
+		cs, skipped, swapped := routeGateway(all, model, pin, needs)
+		if len(needs) == 0 && pin == "" {
+			cs = fitting(cs, len(body))
+		}
 		if len(cs) == 0 {
-			msg := noRoute(want, skipped).Error()
+			msg := noRoute(want, skipped, all...).Error()
 			if len(needs) > 0 {
 				msg += " that takes " + strings.Join(needs, " + ")
 			}
 			http.Error(w, msg, 404)
 			return
 		}
-		if swapped {
-			w.Header().Set("X-Goblin-Swapped", model+" takes no "+strings.Join(needs, "/"))
+		if swapped != "" {
+			w.Header().Set("X-Goblin-Swapped", swapped)
 		}
 		resp, used, err := tryRoute(r.Context(), cs, r.PathValue("rest"), func(c candidate) []byte {
 			req["model"] = c.Model
@@ -149,6 +156,47 @@ func gateway(port int) {
 	http.Serve(ln, gatewayHandler())
 }
 
+// harnessModels: the /model list for Kilo and OpenCode, with each model's context and inputs where known, and the
+// model to start on: the best one right now, pinned to its computer so a long chat keeps that computer's prompt cache
+// (the gateway moves it on when that model goes away).
+func harnessModels(all []candidate) (models map[string]any, start string) {
+	models = map[string]any{}
+	for _, id := range gatewayModels() {
+		pin, model := splitPin(all, id)
+		name := id
+		if pin == "" {
+			name = id + " (best computer)"
+		}
+		e := map[string]any{"name": name}
+		ctx, inputs := 0, []string{}
+		if id == "auto" {
+			if cs, _ := route(all, "auto", "", false); len(cs) > 0 {
+				ctx, inputs = cs[0].Ctx, cs[0].Inputs
+			}
+		}
+		for _, c := range all {
+			if strings.EqualFold(c.Model, model) && (pin == "" || c.Host == pin) {
+				ctx = max(ctx, c.Ctx)
+				if len(c.Inputs) > len(inputs) {
+					inputs = c.Inputs
+				}
+			}
+		}
+		if ctx > 0 {
+			e["limit"] = map[string]any{"context": ctx, "output": min(32000, ctx/4)}
+		}
+		if slices.Contains(inputs, "image") {
+			e["attachment"] = true
+			e["modalities"] = map[string]any{"input": []string{"text", "image"}, "output": []string{"text"}}
+		}
+		models[id] = e
+	}
+	if cs, _ := route(all, "auto", "", false); len(cs) > 0 && cs[0].usable() {
+		start = cs[0].Host + ":" + cs[0].Model
+	}
+	return models, start
+}
+
 // orchestrate: the orchestrator launcher. Starts the gateway, writes DIR/kilo.json and DIR/opencode.json so the harness's
 // /model lists every model on the network, then runs the harness in DIR (local only) and exits with it. The harness is
 // Kilo Code, or OpenCode when GOBLIN_HARNESS=opencode (0.6.2+; OpenCode is the project Kilo forked, same config shape).
@@ -158,14 +206,7 @@ func orchestrate(dir string, kiloArgs []string) {
 		die("%v", err)
 	}
 	go http.Serve(ln, gatewayHandler())
-	models := map[string]any{}
-	for _, id := range gatewayModels() {
-		name := id
-		if !strings.Contains(id, ":") {
-			name = id + " (best computer)"
-		}
-		models[id] = map[string]any{"name": name}
-	}
+	models, first := harnessModels(survey())
 	cfg := map[string]any{
 		"$schema": "https://app.kilo.ai/config.json",
 		"provider": map[string]any{"goblin": map[string]any{
@@ -174,6 +215,9 @@ func orchestrate(dir string, kiloArgs []string) {
 			"options": map[string]any{"baseURL": "http://" + ln.Addr().String() + "/v1", "apiKey": "local", "timeout": false},
 			"models":  models,
 		}},
+	}
+	if first != "" { // the best model there is now, not a name in the harness's own settings that may be gone
+		cfg["model"], cfg["small_model"] = "goblin/"+first, "goblin/"+first
 	}
 	harness := "kilo"
 	if h := os.Getenv("GOBLIN_HARNESS"); h == "opencode" {

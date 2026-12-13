@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -89,6 +90,11 @@ func (h *healthStore) ok() (was *core.Health) {
 // can't be used right now, `health`.
 func (s *Server) withHealth(ls []core.Launcher) []core.Launcher {
 	out := core.WithLocal(ls)
+	for i := range out { // model: auto = whatever the house model is now (0.7.0)
+		if out[i].Model == "auto" {
+			out[i].Model = houseModel(s.modelServers(context.Background()), s.cfg.Live().AutoPrefer)
+		}
+	}
 	hl := s.health.get(time.Now())
 	if hl == nil {
 		return out

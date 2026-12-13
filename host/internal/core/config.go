@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 )
 
-const Version = "0.6.2"
+const Version = "0.7.0"
 
 // API is the major version of the client API (docs/PROTOCOL.md). Changes inside one major version only add things;
 // a breaking change is API 2, and nodes keep serving API 1 for at least one release.
@@ -54,6 +54,25 @@ func (l Launcher) IsLocal() bool {
 	c := strings.Fields(strings.ToLower(strings.ReplaceAll(l.Command, `\`, "/")))
 	cloudClaude := len(c) > 0 && strings.TrimSuffix(filepath.Base(c[0]), ".exe") == "claude"
 	return !(cloudClaude || l.Icon == "cloud")
+}
+
+// ModelID: the model the launcher runs on: `model:`, else what its command says ("pi --model llamacpp/x" → "x");
+// "" = none or unknown (a shell, cloud Claude).
+func (l Launcher) ModelID() string {
+	if l.Model != "" {
+		return l.Model
+	}
+	f := strings.Fields(l.Command)
+	for i, a := range f {
+		v, ok := strings.CutPrefix(a, "--model=")
+		if !ok && a == "--model" && i+1 < len(f) {
+			v, ok = f[i+1], true
+		}
+		if ok {
+			return v[strings.LastIndex(v, "/")+1:]
+		}
+	}
+	return ""
 }
 
 // WithLocal: the launchers with `local` filled in (what clients see).
@@ -254,4 +273,7 @@ type ModelEndpoint struct {
 	// Start: command that starts the server when a request comes and it is not running (e.g. a laptop's router
 	// that stops when idle). Same characters as launcher commands (no quotes, pipes or ;).
 	Start string `json:"start,omitempty" yaml:"start,omitempty"`
+	// Manual: never picked automatically (routing, review, the orchestrator); only when asked for as HOST/model. For
+	// servers with a side effect, e.g. one that unloads the house model to load its own (0.7.0).
+	Manual bool `json:"manual,omitempty" yaml:"manual,omitempty"`
 }

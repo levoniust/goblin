@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -31,8 +32,14 @@ type candidate struct {
 	GPUUtil   int      `json:"gpu_util"`            // busiest GPU on that computer, percent
 	Inputs    []string `json:"inputs,omitempty"`    // text, image, audio, video (nil = unknown)
 	Preferred bool     `json:"preferred,omitempty"` // in its node's auto_prefer
+	Ctx       int      `json:"ctx,omitempty"`       // context size, 0 = unknown
+	Manual    bool     `json:"manual,omitempty"`    // only when asked for as HOST/model
+	Startable bool     `json:"startable,omitempty"` // stopped, but a request starts it
 	Score     int      `json:"score"`
 }
+
+// usable: it answers now, or a request starts it.
+func (c candidate) usable() bool { return c.Up || c.Startable }
 
 type nodeLoad struct {
 	Accepting bool `json:"accepting"`
@@ -51,13 +58,19 @@ type nodeLoad struct {
 }
 
 type modelServer struct {
-	Name   string
-	Up     bool
-	Models []struct {
-		ID, State string
-		Inputs    []string
-		Preferred bool
-	}
+	Name      string
+	Up        bool
+	AliasOf   string `json:"alias_of"` // another address of a server already listed (0.7.0)
+	Manual    bool
+	Startable bool
+	Models    []serverModel
+}
+
+type serverModel struct {
+	ID, State  string
+	Inputs     []string
+	Preferred  bool
+	Ctx, Slots int
 }
 
 // surveyCache: the gateway runs for hours; the network is asked again at most every 10 s (or after a failure).
@@ -122,6 +135,9 @@ func candidatesOf(r hostRef, ms []modelServer, ld nodeLoad) []candidate {
 	}
 	var out []candidate
 	for _, m := range ms {
+		if m.AliasOf != "" {
+			continue // the same engine as the server it names
+		}
 		busy, slots := 0, 0
 		for _, s := range ld.Servers {
 			if s.Name == m.Name {
@@ -129,8 +145,13 @@ func candidatesOf(r hostRef, ms []modelServer, ld nodeLoad) []candidate {
 			}
 		}
 		for _, x := range m.Models {
+			slots := slots
+			if slots == 0 {
+				slots = x.Slots
+			}
 			out = append(out, candidate{host: r, Host: r.Name, Server: m.Name, Model: x.ID, Up: m.Up, State: x.State,
-				Accepting: ld.Accepting, AC: ld.AC, Busy: busy, Slots: slots, GPUUtil: gpu, Inputs: x.Inputs, Preferred: x.Preferred})
+				Accepting: ld.Accepting, AC: ld.AC, Busy: busy, Slots: slots, GPUUtil: gpu, Inputs: x.Inputs, Preferred: x.Preferred,
+				Ctx: x.Ctx, Manual: m.Manual, Startable: m.Startable})
 		}
 	}
 	return out
@@ -183,6 +204,9 @@ func route(all []candidate, model, pin string, fuzzy bool, needs ...string) (out
 		if pin != "" && !strings.EqualFold(c.Host, pin) && c.host.ID != pin {
 			continue
 		}
+		if c.Manual && (pin == "" || model == "auto") {
+			continue
+		}
 		sc := score(c, model, fuzzy)
 		if sc < 0 {
 			continue
@@ -206,12 +230,33 @@ func route(all []candidate, model, pin string, fuzzy bool, needs ...string) (out
 	return out, skipped
 }
 
-func noRoute(model string, skipped []string) error {
+// noRoute: the error says what is there instead, so an agent that asked for a model that is gone can pick again.
+func noRoute(model string, skipped []string, all ...candidate) error {
 	msg := fmt.Sprintf("no model %q on the Goblin network", model)
 	if len(skipped) > 0 {
 		msg += fmt.Sprintf(" that takes routed work (paused: %s; ask HOST/%s to use one anyway)", strings.Join(skipped, ", "), model)
 	}
+	if names := modelNames(all); len(names) > 0 {
+		msg += "; available now: " + strings.Join(names, ", ")
+	}
+	for _, c := range all {
+		if c.Manual && strings.EqualFold(c.Model, model) {
+			msg += fmt.Sprintf(" (%s on %s is manual: only for a person who asks for it, as %s/%s)", c.Model, c.Host, c.Host, c.Model)
+			break
+		}
+	}
 	return fmt.Errorf("%s", msg)
+}
+
+// modelNames: the models automatic routing can use right now, each once.
+func modelNames(all []candidate) []string {
+	var out []string
+	for _, c := range all {
+		if !c.Manual && c.usable() && !slices.Contains(out, c.Model) {
+			out = append(out, c.Model)
+		}
+	}
+	return out
 }
 
 // retryable: the computer failed before answering, so the next one may try (PAIR retries the next owner too).
@@ -303,4 +348,41 @@ func routeFor(all []candidate, model, pin string, fuzzy bool, needs []string) ([
 	}
 	cs, skipped = route(all, "auto", "", false, needs...)
 	return cs, skipped, len(cs) > 0
+}
+
+// routeGateway: routeFor for the gateway's clients (chats that run for hours). A model that has left the network, or
+// that is stopped and can't be started by a request, is replaced by the best one there is, so the chat goes on.
+func routeGateway(all []candidate, model, pin string, needs []string) ([]candidate, []string, string) {
+	cs, skipped, swapped := routeFor(all, model, pin, false, needs)
+	if swapped {
+		return cs, skipped, model + " takes no " + strings.Join(needs, "/")
+	}
+	if model == "auto" || len(skipped) > 0 || slices.ContainsFunc(cs, candidate.usable) {
+		return cs, skipped, ""
+	}
+	// still listed but can't take this request (a pinned model asked for a picture): say so, don't swap
+	for _, c := range all {
+		if strings.EqualFold(c.Model, model) && (pin == "" || strings.EqualFold(c.Host, pin)) && (c.Manual || (c.usable() && !takes(c, needs))) {
+			return cs, skipped, ""
+		}
+	}
+	if alt, _ := route(all, "auto", "", false, needs...); slices.ContainsFunc(alt, candidate.usable) {
+		return alt, skipped, model + " is not available"
+	}
+	return cs, skipped, ""
+}
+
+// fitting drops computers whose context is known to be too small for a request of n bytes (about 4 per token), unless
+// that leaves none.
+func fitting(cs []candidate, n int) []candidate {
+	var out []candidate
+	for _, c := range cs {
+		if c.Ctx == 0 || n/4 < c.Ctx {
+			out = append(out, c)
+		}
+	}
+	if len(out) == 0 {
+		return cs
+	}
+	return out
 }
