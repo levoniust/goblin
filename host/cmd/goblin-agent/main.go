@@ -23,8 +23,9 @@
 //	                                             computer that has it (loaded first) and prints the answer
 //	goblin-agent gateway [PORT]                  an OpenAI-compatible endpoint on 127.0.0.1:PORT (default 8209) for every
 //	                                             model on the network, ids "Host:model"
-//	goblin-agent orchestrate DIR [HARNESS ARGS]  the orchestrator launcher (Kilo, or OpenCode with GOBLIN_HARNESS=opencode): gateway + DIR/kilo.json + opencode.json listing every network
-//	                                             model + Kilo in DIR (local only)
+//	goblin-agent orchestrate DIR [HARNESS ARGS]  the orchestrator launcher: gateway + DIR/opencode.json listing
+//	                                             every network model + OpenCode in DIR (local only);
+//	                                             GOBLIN_HARNESS=kilo uses Kilo Code and kilo.json instead
 //	--local-only (or GOBLIN_LOCAL_ONLY=1)        never start a launcher that is not on a local model
 //	--force                                      new: start a Claude launcher even when its account is marked as not
 //	                                             working (usage limit, login, payment); without it: exit 5

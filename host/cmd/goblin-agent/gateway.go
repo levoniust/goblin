@@ -204,10 +204,14 @@ func harnessModels(all []candidate) (models map[string]any, start string) {
 //go:embed orchestrator_plugin.js
 var orchestratorPlugin string
 
-// orchestrate: the orchestrator launcher. Starts the gateway, writes DIR/kilo.json and DIR/opencode.json so the harness's
-// /model lists every model on the network, then runs the harness in DIR (local only) and exits with it. The harness is
-// Kilo Code, or OpenCode when GOBLIN_HARNESS=opencode (0.6.2+; OpenCode is the project Kilo forked, same config shape).
-func orchestrate(dir string, kiloArgs []string) {
+// orchestrate: the orchestrator launcher. Starts the gateway, writes the harness's config in DIR so its /model lists every
+// model on the network, then runs the harness in DIR (local only) and exits with it. The harness is OpenCode; Kilo Code
+// (a fork of it, same config shape) only when asked for with GOBLIN_HARNESS=kilo, never as a silent fallback.
+func orchestrate(dir string, args []string) {
+	harness, file, schema, err := orchestratorHarness(os.Getenv("GOBLIN_HARNESS"))
+	if err != nil {
+		die("%v", err)
+	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		die("%v", err)
@@ -224,7 +228,7 @@ func orchestrate(dir string, kiloArgs []string) {
 		die("%v", err)
 	}
 	cfg := map[string]any{
-		"$schema": "https://app.kilo.ai/config.json",
+		"$schema": schema,
 		"plugin":  []string{fileURL(filepath.ToSlash(guard))},
 		"provider": map[string]any{"goblin": map[string]any{
 			"npm":     "@ai-sdk/openai-compatible",
@@ -236,18 +240,11 @@ func orchestrate(dir string, kiloArgs []string) {
 	if first != "" { // the best model there is now, not a name in the harness's own settings that may be gone
 		cfg["model"], cfg["small_model"] = "goblin/"+first, "goblin/"+first
 	}
-	harness := "kilo"
-	if h := os.Getenv("GOBLIN_HARNESS"); h == "opencode" {
-		harness = h
+	b, _ := json.MarshalIndent(cfg, "", "  ")
+	if err := os.WriteFile(filepath.Join(dir, file), b, 0o644); err != nil {
+		die("%v", err)
 	}
-	for file, schema := range map[string]string{"kilo.json": "https://app.kilo.ai/config.json", "opencode.json": "https://opencode.ai/config.json"} {
-		cfg["$schema"] = schema
-		b, _ := json.MarshalIndent(cfg, "", "  ")
-		if err := os.WriteFile(filepath.Join(dir, file), b, 0o644); err != nil {
-			die("%v", err)
-		}
-	}
-	k := exec.Command(harness, append(kiloArgs, dir)...)
+	k := exec.Command(harness, append(args, dir)...)
 	k.Dir = dir
 	k.Stdin, k.Stdout, k.Stderr = os.Stdin, os.Stdout, os.Stderr
 	k.Env = append(os.Environ(), "GOBLIN_LOCAL_ONLY=1")
@@ -264,6 +261,17 @@ func orchestrate(dir string, kiloArgs []string) {
 	if err != nil && time.Since(start) < 5*time.Second {
 		die("%s: %v", harness, err)
 	}
+}
+
+// orchestratorHarness: the program the orchestrator runs on, its config file and that file's schema.
+func orchestratorHarness(want string) (program, file, schema string, err error) {
+	switch want {
+	case "", "opencode":
+		return "opencode", "opencode.json", "https://opencode.ai/config.json", nil
+	case "kilo":
+		return "kilo", "kilo.json", "https://app.kilo.ai/config.json", nil
+	}
+	return "", "", "", fmt.Errorf("GOBLIN_HARNESS=%s: only opencode or kilo can run the orchestrator", want)
 }
 
 // fileURL: /x/y -> file:///x/y, C:/x/y -> file:///C:/x/y.
