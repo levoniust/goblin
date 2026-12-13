@@ -23,7 +23,11 @@ type Meta struct {
 	Cwd     string `json:"cwd"`
 	Name    string `json:"name"`
 	Created int64  `json:"created"`
-	By      string `json:"by,omitempty"` // the chat that started this one ("<host id>/<pane>"), e.g. the orchestrator
+	By      string `json:"by,omitempty"`     // the chat that started this one ("<host id>/<pane>"), e.g. the orchestrator
+	Auto    bool   `json:"auto,omitempty"`   // Goblin named it (naming.go)
+	Named   bool   `json:"named,omitempty"`  // a person named it: never touch
+	First   string `json:"first,omitempty"`  // a name from its first message
+	Titled  bool   `json:"titled,omitempty"` // the program gave it a title at least once
 }
 
 type metaStore struct {
@@ -47,7 +51,10 @@ func (m *metaStore) save() { core.WriteJSON(m.path, m) }
 // prepareSessions: if the chats are gone (reboot), what was open becomes the Resume list; then make sure the
 // session exists and drop leftover view sessions.
 func (s *Server) prepareSessions() {
-	ws, _ := s.term.Windows()
+	ws, err := s.term.Windows()
+	if len(ws) == 0 && err == nil && s.boards != nil {
+		s.boards.retire()
+	}
 	s.meta.mu.Lock()
 	if len(ws) == 0 && len(s.meta.Live) > 0 {
 		for _, m := range s.meta.Live {
@@ -249,7 +256,25 @@ func (s *Server) renameSession(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no such session", 404)
 		return
 	}
-	s.term.Rename(win.ID, core.CleanName(in.Name))
+	name := core.CleanName(in.Name)
+	s.meta.mu.Lock()
+	if m, ok := s.meta.Live[win.Pane]; ok {
+		l, _ := s.launcher(m.Kind)
+		if m.Auto, m.Named = name == "", name != ""; name == "" { // names itself again
+			if name = m.First; name == "" || m.Titled {
+				name = l.Name
+			}
+		}
+		m.Name = name
+		s.meta.Live[win.Pane] = m
+		s.meta.save()
+	}
+	s.meta.mu.Unlock()
+	if name == "" {
+		http.Error(w, "a name is needed", 400)
+		return
+	}
+	s.term.Rename(win.ID, name)
 	s.ev.broadcast(map[string]any{"type": "sessions"})
 	writeJSON(w, map[string]any{"ok": true})
 }
@@ -350,8 +375,14 @@ func (s *Server) resume(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				cwd = s.cfg.Live().Roots[0]
 			}
-			if _, _, err := s.start(m.Kind, cwd, m.Name, true); err == nil {
+			if _, pane, err := s.start(m.Kind, cwd, m.Name, true); err == nil {
 				started++
+				s.meta.mu.Lock()
+				n := s.meta.Live[pane]
+				n.Auto, n.Named, n.First, n.Titled = m.Auto, m.Named, m.First, m.Titled
+				s.meta.Live[pane] = n
+				s.meta.save()
+				s.meta.mu.Unlock()
 			}
 		}
 	}

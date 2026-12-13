@@ -35,7 +35,7 @@ func NewBackend(cfg *core.Config) Backend {
 	return &Tmux{Session: cfg.TmuxSession, Socket: "goblin-" + cfg.TmuxSession, Bin: "tmux"}
 }
 
-const fmtWin = "#{window_id}\t#{window_index}\t#{window_name}\t#{pane_id}\t#{pane_pid}\t#{pane_current_path}\t#{pane_current_command}\t#{window_activity}\t#{pane_dead}"
+const fmtWin = "#{window_id}\t#{window_index}\t#{window_name}\t#{pane_id}\t#{pane_pid}\t#{pane_current_path}\t#{pane_current_command}\t#{window_activity}\t#{pane_dead}\t#{pane_title}"
 
 func (t *Tmux) cmd(args ...string) *exec.Cmd {
 	c := exec.Command(t.Bin, append([]string{"-L", t.Socket}, args...)...)
@@ -107,14 +107,14 @@ func (t *Tmux) Windows() ([]Window, error) {
 	}
 	ws := []Window{}
 	for _, line := range strings.Split(out, "\n") {
-		p := strings.Split(line, "\t")
-		if len(p) < 9 {
+		p := strings.SplitN(line, "\t", 10)
+		if len(p) < 10 {
 			continue
 		}
 		idx, _ := strconv.Atoi(p[1])
 		pid, _ := strconv.Atoi(p[4])
 		act, _ := strconv.ParseInt(p[7], 10, 64)
-		ws = append(ws, Window{ID: p[0], Index: idx, Name: p[2], Pane: p[3], PID: pid, Cwd: p[5], Command: p[6], Activity: act, Dead: p[8] == "1"})
+		ws = append(ws, Window{ID: p[0], Index: idx, Name: p[2], Pane: p[3], PID: pid, Cwd: p[5], Command: p[6], Activity: act, Dead: p[8] == "1", Title: p[9]})
 	}
 	return ws, nil
 }

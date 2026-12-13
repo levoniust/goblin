@@ -321,6 +321,9 @@ func (s *Server) hookEvent(e HookEvent) {
 			return // not one of this host's chats
 		}
 	}
+	if msg, ok := strings.CutPrefix(e.Detail, "You: "); ok && e.Event == "working" {
+		s.nameFromPrompt(e.Chat, msg)
+	}
 	al, changed := s.alerts.apply(e, win, s.id.ID)
 	if al != nil {
 		s.ev.broadcast(map[string]any{"type": "alert", "alert": al})

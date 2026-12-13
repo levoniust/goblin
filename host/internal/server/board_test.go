@@ -143,10 +143,15 @@ func TestBoardNudge(t *testing.T) {
 	s.nudgeBoards()
 	s.nudgeBoards() // once per quiet period
 	b := board(t, s, "@5")
-	if len(b.Updates) != 3 || !b.Updates[2].Auto || !strings.Contains(b.Updates[2].Text, "Step 1 of 2: a") {
+	if len(b.Updates) != 3 || !b.Updates[2].Auto || b.Updates[2].Text != "Still working on: a" {
 		t.Fatalf("%+v", b.Updates)
 	}
-	if p, _ := progress([]Step{{State: "done"}, {State: "failed"}, {State: "todo"}}); p != 66 {
-		t.Fatalf("progress %d", p)
+	// quiet for another while: its own line is replaced, not repeated
+	s.boards.mu.Lock()
+	s.boards.byPn["%5"].Nudged = time.Now().Add(-6 * time.Minute).UnixMilli()
+	s.boards.mu.Unlock()
+	s.nudgeBoards()
+	if n := len(board(t, s, "@5").Updates); n != 3 {
+		t.Fatalf("%d updates", n)
 	}
 }

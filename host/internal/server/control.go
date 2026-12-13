@@ -40,6 +40,7 @@ func (s *Server) ControlLoop(ctx context.Context) {
 	t := time.NewTicker(2 * time.Second)
 	defer t.Stop()
 	lastChats := ""
+	names := map[string]string{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -49,6 +50,11 @@ func (s *Server) ControlLoop(ctx context.Context) {
 		// a chat whose program ended (or one opened from the computer itself) changes the list without an API call:
 		// tell the clients, or they keep showing a chat that is gone
 		if ws, err := s.term.Windows(); err == nil {
+			if s.nameChats(ws, names) {
+				if again, err := s.term.Windows(); err == nil && len(again) > 0 {
+					ws = again
+				}
+			}
 			var b strings.Builder
 			for _, w := range ws {
 				fmt.Fprintf(&b, "%s|%s|%v;", w.ID, w.Name, w.Dead)

@@ -3,11 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -197,6 +199,11 @@ func harnessModels(all []candidate) (models map[string]any, start string) {
 	return models, start
 }
 
+// The guard that keeps the orchestrator's screen true: no work without a plan, no silent stop.
+//
+//go:embed orchestrator_plugin.js
+var orchestratorPlugin string
+
 // orchestrate: the orchestrator launcher. Starts the gateway, writes DIR/kilo.json and DIR/opencode.json so the harness's
 // /model lists every model on the network, then runs the harness in DIR (local only) and exits with it. The harness is
 // Kilo Code, or OpenCode when GOBLIN_HARNESS=opencode (0.6.2+; OpenCode is the project Kilo forked, same config shape).
@@ -207,8 +214,18 @@ func orchestrate(dir string, kiloArgs []string) {
 	}
 	go http.Serve(ln, gatewayHandler())
 	models, first := harnessModels(survey())
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		die("%v", err)
+	}
+	guard := filepath.Join(abs, ".goblin", "orchestrator.js")
+	os.MkdirAll(filepath.Dir(guard), 0o755)
+	if err := os.WriteFile(guard, []byte(orchestratorPlugin), 0o644); err != nil {
+		die("%v", err)
+	}
 	cfg := map[string]any{
 		"$schema": "https://app.kilo.ai/config.json",
+		"plugin":  []string{fileURL(filepath.ToSlash(guard))},
 		"provider": map[string]any{"goblin": map[string]any{
 			"npm":     "@ai-sdk/openai-compatible",
 			"name":    "Goblin network (local models)",
@@ -234,6 +251,9 @@ func orchestrate(dir string, kiloArgs []string) {
 	k.Dir = dir
 	k.Stdin, k.Stdout, k.Stderr = os.Stdin, os.Stdout, os.Stderr
 	k.Env = append(os.Environ(), "GOBLIN_LOCAL_ONLY=1")
+	if self, err := os.Executable(); err == nil {
+		k.Env = append(k.Env, "GOBLIN_AGENT_BIN="+self)
+	}
 	if os.Getenv("GOBLIN_REVIEWERS") == "" { // DIR/reviewers.txt: reviewer models, best first, one per line
 		if r := reviewersFile(filepath.Join(dir, "reviewers.txt")); r != "" {
 			k.Env = append(k.Env, "GOBLIN_REVIEWERS="+r)
@@ -244,6 +264,11 @@ func orchestrate(dir string, kiloArgs []string) {
 	if err != nil && time.Since(start) < 5*time.Second {
 		die("%s: %v", harness, err)
 	}
+}
+
+// fileURL: /x/y -> file:///x/y, C:/x/y -> file:///C:/x/y.
+func fileURL(p string) string {
+	return (&url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(p, "/")}).String()
 }
 
 // reviewersFile: the models in a reviewers.txt (one per line, # comments) as a comma list.

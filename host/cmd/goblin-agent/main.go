@@ -258,6 +258,9 @@ var attach [][2]string
 // review: --task --diff --tests --not --model
 var reviewArgs = map[string]string{}
 
+// finish: --done --not-done --needs
+var endReport = map[string]string{}
+
 // ask-tim: --option (repeatable) and --wait SECONDS (0 = until answered)
 var (
 	options []string
@@ -300,6 +303,11 @@ func flags(in []string) (args []string, prompt string, asJSON bool) {
 				reviewArgs[in[i][2:]] = in[i+1]
 				i++
 			}
+		case "--done", "--not-done", "--needs":
+			if i+1 < len(in) {
+				endReport[in[i][2:]] = in[i+1]
+				i++
+			}
 		case "--prompt":
 			if i+1 < len(in) {
 				prompt = in[i+1]
@@ -340,6 +348,9 @@ func main() {
 	}
 	if boardCmd(a, options, waitFor) {
 		return
+	}
+	if !asJSON && (chatCmds[a[0]] || a[0] == "new" || a[0] == "nodes" || a[0] == "review") {
+		defer remindNews()
 	}
 	switch a[0] {
 	case "hosts":
@@ -489,6 +500,11 @@ func main() {
 			die("%v", err)
 		}
 		fmt.Println(made.ID)
+		name := a[2]
+		if len(a) > 3 {
+			name = a[3]
+		}
+		reportHelper(h, made.ID, name, "working")
 	case "type":
 		need(4)
 		// text first, Enter a moment later: TUIs (Claude Code) take long text as a paste and swallow an Enter sent with it
@@ -500,6 +516,7 @@ func main() {
 		if err := call(h, "POST", p, map[string]any{"keys": []string{"Enter"}}, nil); err != nil {
 			die("%v", err)
 		}
+		reportHelper(h, a[2], "", "working")
 	case "keys":
 		need(4)
 		if err := call(findHost(a[1]), "POST", "/api/sessions/"+url.PathEscape(a[2])+"/keys", map[string]any{"keys": a[3:]}, nil); err != nil {
@@ -518,15 +535,17 @@ func main() {
 		fmt.Println(sc.Text)
 	case "stop":
 		need(3)
-		if err := call(findHost(a[1]), "DELETE", "/api/sessions/"+url.PathEscape(a[2]), nil, nil); err != nil {
+		h := findHost(a[1])
+		if err := call(h, "DELETE", "/api/sessions/"+url.PathEscape(a[2]), nil, nil); err != nil {
 			die("%v", err)
 		}
+		reportHelper(h, a[2], "", "stopped")
 	default:
 		die("unknown command %q", a[0])
 	}
 }
 
-const usage = `usage: goblin-agent pair [NAME] | hosts | list HOST | launchers HOST | new HOST KIND [NAME] [CWD] | type HOST CHAT TEXT | keys HOST CHAT KEY... | screen HOST CHAT [LINES] | stop HOST CHAT | nodes [--json] | models HOST | ask [HOST/]MODEL TEXT | ask [HOST/]MODEL|auto TEXT [--image F] [--audio F] | route [HOST/]MODEL [--json] | pause HOST | resume HOST | gateway [PORT] | orchestrate DIR | plan GOAL -- STEP... | step N STATE [NOTE] | update TEXT | ask-tim QUESTION [--option A]... [--wait S] | question ID | finish | review --task T [--diff F|-] [--tests F] [--not MODEL] [--model M]
+const usage = `usage: goblin-agent pair [NAME] | hosts | list HOST | launchers HOST | new HOST KIND [NAME] [CWD] | type HOST CHAT TEXT | keys HOST CHAT KEY... | screen HOST CHAT [LINES] | stop HOST CHAT | nodes [--json] | models HOST | ask [HOST/]MODEL TEXT | ask [HOST/]MODEL|auto TEXT [--image F] [--audio F] | route [HOST/]MODEL [--json] | pause HOST | resume HOST | gateway [PORT] | orchestrate DIR | plan GOAL -- STEP... | step N STATE|DONE/ALL [NOTE] | update TEXT | ask-tim QUESTION [--option A]... [--wait S] | question ID | board | finish --done T [--not-done T] [--needs T] | review --task T [--diff F|-] [--tests F] [--not MODEL] [--model M]
 
 `
 
@@ -601,6 +620,13 @@ func screenText(h *hostRef, pane string, lines int) string {
 
 // waitChat polls until the chat is no longer working.
 func waitChat(h *hostRef, id string, max time.Duration) {
+	state := waitEnd(h, id, max)
+	reportHelper(h, id, "", map[string]string{"trouble": "trouble", "ended": "stopped", "permission": "waiting", "question": "waiting", "done": "done",
+		"idle": "done", "timeout": "working"}[state])
+}
+
+// waitEnd prints how the wait ended and returns it ("trouble" = its account or model can't work).
+func waitEnd(h *hostRef, id string, max time.Duration) string {
 	end, seenWork := time.Now().Add(max), false
 	for {
 		cs, err := chats(h)
@@ -615,7 +641,7 @@ func waitChat(h *hostRef, id string, max time.Duration) {
 		}
 		if c == nil {
 			fmt.Println("ended")
-			return
+			return "ended"
 		}
 		switch c.Status {
 		case "working":
@@ -629,29 +655,29 @@ func waitChat(h *hostRef, id string, max time.Duration) {
 				if st := core.StateFromSummary(summary); st != "" {
 					fmt.Println(st)
 					fmt.Println(summary + " · " + text)
-					return
+					return "trouble"
 				}
 			}
 			fmt.Println(c.Status)
 			fmt.Println(last)
-			return
+			return c.Status
 		case "idle":
 			if seenWork {
 				last := lastMessage(h, c.Pane)
 				if accountTrouble(last) || accountTrouble(screenText(h, c.Pane, 8)) {
-					return
+					return "trouble"
 				}
 				fmt.Println("idle")
 				fmt.Println(last)
-				return
+				return "idle"
 			}
 		}
 		if time.Now().After(end) {
 			if accountTrouble(screenText(h, c.Pane, 8)) { // a chat without hooks shows the error on screen only
-				return
+				return "trouble"
 			}
 			fmt.Println("timeout (" + c.Status + ")")
-			return
+			return "timeout"
 		}
 		time.Sleep(5 * time.Second)
 	}

@@ -18,6 +18,7 @@ type Window struct {
 	Command  string `json:"command"`
 	Activity int64  `json:"activity"`
 	Dead     bool   `json:"dead"`
+	Title    string `json:"title,omitempty"` // what the program calls itself (terminal title); "" from an older keeper
 }
 
 // PaneInfo: size, scrollback length and full-screen flag.

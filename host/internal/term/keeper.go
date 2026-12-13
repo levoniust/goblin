@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/charmbracelet/x/vt"
@@ -56,6 +57,7 @@ type ksess struct {
 	activity int64
 	w, h     int
 	dead     bool
+	title    atomic.Value // string; not under mu: the emulator sets it while it holds its own lock
 }
 
 type Keeper struct {
@@ -197,6 +199,11 @@ func (k *Keeper) get(idOrPane string) *ksess {
 	return nil
 }
 
+func (s *ksess) titleNow() string {
+	t, _ := s.title.Load().(string)
+	return t
+}
+
 func (k *Keeper) windows() []Window {
 	k.mu.Lock()
 	list := make([]*ksess, 0, len(k.sess))
@@ -209,7 +216,7 @@ func (k *Keeper) windows() []Window {
 	for _, s := range list {
 		s.mu.Lock()
 		out = append(out, Window{ID: s.id, Index: s.idx, Name: s.name, Pane: s.pane, PID: s.proc.Pid(), Cwd: s.cwd,
-			Command: s.command, Activity: s.activity, Dead: s.dead})
+			Command: s.command, Activity: s.activity, Dead: s.dead, Title: s.titleNow()})
 		s.mu.Unlock()
 	}
 	return out
@@ -233,6 +240,7 @@ func (k *Keeper) newWindow(name, cwd, command string, env []string, cols, rows i
 	s := &ksess{idx: n, id: "@" + strconv.Itoa(n), pane: "%" + strconv.Itoa(n), name: name, cwd: cwd, command: command,
 		proc: p, emu: vt.NewSafeEmulator(cols, rows), viewers: map[chan []byte]bool{}, activity: time.Now().Unix(), w: cols, h: rows}
 	s.emu.SetScrollbackSize(keeperScrollback)
+	s.emu.SetCallbacks(vt.Callbacks{Title: func(t string) { s.title.Store(t) }})
 	k.sess[s.id] = s
 	k.mu.Unlock()
 	go s.pumpOut(func() { k.remove(s.id) })

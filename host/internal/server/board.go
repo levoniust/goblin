@@ -13,7 +13,7 @@ import (
 	"github.com/levoniust/goblin/host/internal/core"
 )
 
-// Boards (orchestrator v2, Tim 2026-12-02): a chat can publish a simple progress board: a goal, steps (progress % =
+// Boards (orchestrator v2): a chat can publish a simple progress board: a goal, steps (progress % =
 // steps done / steps), short updates and questions for the person with option buttons and a note. Switchboard shows
 // it as the orchestrator's default screen; the raw terminal stays one tap away. Stored per chat in <home>/boards.
 //
@@ -37,12 +37,22 @@ type Board struct {
 	Started   int64      `json:"started"`
 	Updated   int64      `json:"updated"` // last real update (ms)
 	Nudged    int64      `json:"nudged,omitempty"`
+	// 0.8.0: what a person wants to know, worked out by Goblin (board_view.go)
+	Helpers []Helper `json:"helpers"`
+	Result  *Result  `json:"result,omitempty"` // how the job ended, in plain words
+	View    *View    `json:"view,omitempty"`   // filled in when the board is read, not stored
 }
 
 type Step struct {
 	Title string `json:"title"`
 	State string `json:"state"` // todo | working | done | failed | skipped
 	Note  string `json:"note,omitempty"`
+	// 0.8.0
+	Size     int   `json:"size,omitempty"` // 1 small, 2 medium (also 0), 3 big: how much of the job it is
+	Part     int   `json:"part,omitempty"` // of a step being worked on: Part of Parts pieces are finished
+	Parts    int   `json:"parts,omitempty"`
+	Started  int64 `json:"started,omitempty"`
+	Finished int64 `json:"finished,omitempty"`
 }
 
 type Update struct {
@@ -65,7 +75,7 @@ type Question struct {
 
 const (
 	maxUpdates = 200
-	quietNudge = 10 * time.Minute
+	quietNudge = 5 * time.Minute // news at least every 5 min
 )
 
 type boardStore struct {
@@ -87,6 +97,23 @@ func newBoardStore(home string) *boardStore {
 	return b
 }
 
+// retire: after a reboot the chats are gone and their pane ids start again at %0, so a new chat would show an old
+// job. The old boards are kept under another name.
+func (b *boardStore) retire() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for pane, x := range b.byPn {
+		if strings.HasPrefix(pane, "old-") {
+			continue
+		}
+		delete(b.byPn, pane)
+		os.Remove(boardFile(b.dir, pane))
+		x.Pane = fmt.Sprintf("old-%d", x.Started)
+		b.byPn[x.Pane] = x
+		b.save(x)
+	}
+}
+
 func boardFile(dir, pane string) string {
 	safe := strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
@@ -99,26 +126,38 @@ func boardFile(dir, pane string) string {
 
 func (b *boardStore) save(x *Board) {
 	x.Percent, x.Current = progress(x.Steps)
+	x.View = nil
 	core.WriteJSON(boardFile(b.dir, x.Pane), x)
 }
 
-// progress: % of steps done (failed/skipped count as finished), and the step being worked on.
+// progress: % of the work done, and the step being worked on. Big steps count more than small ones, a step in pieces
+// counts by its finished pieces, a failed step is not done, a skipped one is no part of the job any more.
 func progress(steps []Step) (int, string) {
-	if len(steps) == 0 {
-		return 0, ""
-	}
-	done, cur := 0, ""
+	done, all, cur := 0.0, 0.0, ""
 	for i, s := range steps {
+		w := s.weight()
+		if s.State != "skipped" {
+			all += w
+		}
 		switch s.State {
-		case "done", "skipped", "failed":
-			done++
+		case "done":
+			done += w
 		case "working":
+			if s.Parts > 0 {
+				done += w * float64(s.Part) / float64(s.Parts)
+			}
 			if cur == "" {
 				cur = fmt.Sprintf("Step %d of %d: %s", i+1, len(steps), s.Title)
 			}
 		}
 	}
-	return done * 100 / len(steps), cur
+	if all == 0 {
+		if len(steps) > 0 { // everything skipped
+			return 100, ""
+		}
+		return 0, ""
+	}
+	return int(done*100/all + 1e-9), cur
 }
 
 func nowMS() int64 { return time.Now().UnixMilli() }
@@ -140,7 +179,7 @@ func (s *Server) listBoards(w http.ResponseWriter, r *http.Request) {
 	s.boards.mu.Lock()
 	out := make([]Board, 0, len(s.boards.byPn))
 	for _, x := range s.boards.byPn {
-		c := *x
+		c := s.boardView(x)
 		if len(c.Updates) > 20 {
 			c.Updates = c.Updates[len(c.Updates)-20:]
 		}
@@ -157,7 +196,7 @@ func (s *Server) getBoard(w http.ResponseWriter, r *http.Request) {
 	x, ok := s.boards.byPn[pane]
 	var c Board
 	if ok {
-		c = *x
+		c = s.boardView(x)
 	}
 	s.boards.mu.Unlock()
 	if !ok {
@@ -185,6 +224,11 @@ func (s *Server) postBoard(w http.ResponseWriter, r *http.Request) {
 		Note    string   `json:"note"`
 		Text    string   `json:"text"`
 		Options []string `json:"options"`
+		Sizes   []int    `json:"sizes"` // plan: one per step (1 small, 2 medium, 3 big)
+		Part    int      `json:"part"`  // step: Part of Parts pieces are finished
+		Parts   int      `json:"parts"`
+		Result  *Result  `json:"result"` // close
+		Helper  *Helper  `json:"helper"`
 	}
 	if readBody(r, &in) != nil {
 		http.Error(w, "bad request", 400)
@@ -197,6 +241,13 @@ func (s *Server) postBoard(w http.ResponseWriter, r *http.Request) {
 	}
 	s.boards.mu.Lock()
 	x := s.boards.byPn[pane]
+	if in.Op == "helper" { // from goblin-agent itself, never the start of a board
+		if in.Helper == nil || x == nil || x.Closed {
+			s.boards.mu.Unlock()
+			writeJSON(w, map[string]any{"ok": false})
+			return
+		}
+	}
 	if x == nil || (in.Op == "plan" && x.Closed) {
 		x = &Board{Pane: pane, Name: name, Started: nowMS(), Steps: []Step{}, Updates: []Update{}, Questions: []Question{}}
 		s.boards.byPn[pane] = x
@@ -213,8 +264,9 @@ func (s *Server) postBoard(w http.ResponseWriter, r *http.Request) {
 		for _, st := range x.Steps {
 			old[st.Title] = st
 		}
+		first := len(x.Steps) == 0
 		x.Steps = x.Steps[:0]
-		for _, t := range in.Steps {
+		for i, t := range in.Steps {
 			t = bclip(t, 200)
 			if t == "" {
 				continue
@@ -223,9 +275,16 @@ func (s *Server) postBoard(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				st = Step{Title: t, State: "todo"}
 			}
+			if i < len(in.Sizes) && in.Sizes[i] >= 1 && in.Sizes[i] <= 3 {
+				st.Size = in.Sizes[i]
+			}
 			x.Steps = append(x.Steps, st)
 		}
-		note(fmt.Sprintf("Plan: %d steps", len(x.Steps)))
+		if first {
+			note(fmt.Sprintf("The job is split into %s", count(len(x.Steps), "step")))
+		} else { // the % can go down now: say why
+			note(fmt.Sprintf("The plan changed: now %s", count(len(x.Steps), "step")))
+		}
 	case "step":
 		ok := map[string]bool{"todo": true, "working": true, "done": true, "failed": true, "skipped": true}
 		if in.N < 1 || in.N > len(x.Steps) || !ok[in.State] {
@@ -233,17 +292,37 @@ func (s *Server) postBoard(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		st := &x.Steps[in.N-1]
+		if in.State == "working" && in.Parts > 0 && in.Parts <= 1000 && in.Part >= 0 && in.Part <= in.Parts && (st.Part != in.Part || st.Parts != in.Parts) {
+			st.Part, st.Parts = in.Part, in.Parts
+			if st.State == "working" {
+				t := fmt.Sprintf("%s: %d of %d finished", st.Title, in.Part, in.Parts)
+				if in.Note != "" {
+					st.Note = bclip(in.Note, 300)
+					t += ". " + in.Note
+				}
+				note(t)
+				break
+			}
+		}
 		if st.State == in.State && (in.Note == "" || bclip(in.Note, 300) == st.Note) {
 			break // a repeat (an agent retrying a command): nothing new for the timeline
 		}
 		st.State = in.State
+		switch in.State {
+		case "working":
+			st.Started, st.Finished = nowMS(), 0
+		case "todo":
+			st.Started, st.Finished, st.Part, st.Parts = 0, 0, 0, 0
+		default:
+			st.Finished = nowMS()
+		}
 		if in.Note != "" {
 			st.Note = bclip(in.Note, 300)
 		}
 		verb := map[string]string{"todo": "Back to do", "working": "Working on", "done": "Done", "failed": "Failed", "skipped": "Skipped"}[in.State]
-		t := fmt.Sprintf("%s: step %d, %s", verb, in.N, st.Title)
+		t := fmt.Sprintf("%s: %s", verb, st.Title)
 		if in.Note != "" {
-			t += ": " + in.Note
+			t += ". " + in.Note
 		}
 		note(t)
 	case "update":
@@ -266,11 +345,18 @@ func (s *Server) postBoard(w http.ResponseWriter, r *http.Request) {
 		q := Question{ID: fmt.Sprintf("q%d", nowMS()), TS: nowMS(), Text: bclip(in.Text, 1000), Options: opts, State: "open"}
 		x.Questions = append(x.Questions, q)
 		out = map[string]any{"question": q.ID}
+	case "helper":
+		if t := x.helper(*in.Helper); t != "" {
+			note(t)
+		}
 	case "close":
 		x.Closed = true
-		note("Finished")
+		if in.Result != nil {
+			x.Result = &Result{Done: bclip(in.Result.Done, 1000), NotDone: bclip(in.Result.NotDone, 1000), Needs: bclip(in.Result.Needs, 1000)}
+		}
+		note("The job has ended")
 	default:
-		bad = "op must be plan, step, update, ask or close"
+		bad = "op must be plan, step, update, ask, helper or close"
 	}
 	if bad != "" {
 		s.boards.mu.Unlock()
@@ -335,8 +421,9 @@ func (s *Server) answerBoard(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, c)
 }
 
-// nudgeBoards: a board that has a step in progress but has been quiet for 10 min gets "Still working on …" from
-// Goblin itself (once per quiet period), so the screen never looks frozen. Ended chats are left alone.
+// nudgeBoards: a board that has a step in progress but has been quiet for 5 min gets a line from Goblin itself, so the
+// screen never looks frozen. It says what Goblin can see (working or paused, helpers), and a new line replaces the last
+// one of its own. Ended chats are left alone.
 func (s *Server) nudgeBoards() {
 	now := time.Now()
 	live := map[string]bool{}
@@ -352,8 +439,12 @@ func (s *Server) nudgeBoards() {
 		if x.Closed || !live[pane] || x.Current == "" || now.Sub(time.UnixMilli(last)) < quietNudge {
 			continue
 		}
-		mins := int(now.Sub(time.UnixMilli(x.Updated)).Minutes())
-		x.Updates = append(x.Updates, Update{TS: now.UnixMilli(), Text: fmt.Sprintf("Still working: %s (no news for %d min)", x.Current, mins), Auto: true})
+		u := Update{TS: now.UnixMilli(), Text: x.quietLine(s.chatStatus(pane)), Auto: true}
+		if n := len(x.Updates); n > 0 && x.Updates[n-1].Auto {
+			x.Updates[n-1] = u
+		} else {
+			x.Updates = append(x.Updates, u)
+		}
 		x.Nudged = now.UnixMilli()
 		s.boards.save(x)
 		changed = append(changed, pane)
