@@ -45,6 +45,12 @@ func TestAliasRouterSlotsAndHouseModel(t *testing.T) {
 	if m := probeModels(context.Background(), "", router.URL); m.Models[0].Slots != 3 || m.Models[0].Ctx != 4096 || m.Models[1].Slots != 0 {
 		t.Fatalf("router: %+v", m)
 	}
+	basalt := fake(map[string]string{"/v1/models": `{"data":[{"id":"a","owned_by":"basalt","status":{"value":"unloaded"}}]}`,
+		"/props": `{"default_generation_settings":{"n_ctx":131072},"total_slots":3,"model_path":"C:\\m\\a.basalt"}`})
+	defer basalt.Close()
+	if m := probeModels(context.Background(), "", basalt.URL); m.Kind != "basalt" || m.Models[0].Slots != 3 || m.Models[0].Ctx != 131072 || m.Models[0].State != "unloaded" {
+		t.Fatalf("basalt: %+v", m)
+	}
 	ms := []ModelInfo{{ID: "big", Ctx: 10, Slots: 8}}
 	list := []ModelServer{{Name: "nas", URL: "http://10.0.0.9:8083", Up: true, path: "/m/big", Models: ms},
 		{Name: "8080", URL: "http://127.0.0.1:8080", Up: true, path: "/m/big", Models: ms},

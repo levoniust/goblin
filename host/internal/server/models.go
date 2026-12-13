@@ -200,6 +200,7 @@ func probeModels(ctx context.Context, name, base string) ModelServer {
 	var list struct {
 		Data []struct {
 			ID     string `json:"id"`
+			Owner  string `json:"owned_by"`
 			Status *struct {
 				Value string   `json:"value"`
 				Args  []string `json:"args"`
@@ -224,7 +225,7 @@ func probeModels(ctx context.Context, name, base string) ModelServer {
 		return m
 	}
 	m.Up, m.Kind = true, "openai"
-	router := false
+	router, basalt := false, len(list.Data) == 1 && list.Data[0].Owner == "basalt"
 	for _, d := range list.Data {
 		mi := ModelInfo{ID: d.ID}
 		if d.Arch != nil {
@@ -246,6 +247,11 @@ func probeModels(ctx context.Context, name, base string) ModelServer {
 		Slots    int  `json:"total_slots"`
 	}
 	switch {
+	case basalt: // gives a status like the router, but no command line; /props and /slots answer without loading the model
+		m.Kind = "basalt"
+		if getJSON(ctx, base+"/props", &props) == nil {
+			m.Models[0].Ctx, m.Models[0].Slots = props.Settings.NCtx, props.Slots
+		}
 	case router:
 		m.Kind = "llama.cpp-router"
 	case getJSON(ctx, base+"/props", &props) == nil && props.ModelPath != "":

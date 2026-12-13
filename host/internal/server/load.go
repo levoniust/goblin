@@ -153,7 +153,7 @@ func (s *Server) nodeLoad(ctx context.Context) NodeLoad {
 	nl.Servers = make([]ServerLoad, len(ms))
 	for i, m := range ms {
 		nl.Servers[i] = ServerLoad{Name: m.Name, InFlight: s.load.count(m.Name)}
-		if !m.Up || m.Kind != "llama.cpp" {
+		if !m.Up || (m.Kind != "llama.cpp" && m.Kind != "basalt") {
 			nl.Servers[i].Busy = nl.Servers[i].InFlight
 			continue
 		}
