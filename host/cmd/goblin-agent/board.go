@@ -236,6 +236,11 @@ func boardCmd(a []string, opts []string, wait time.Duration) bool {
 		steps, sizes := planSteps(steps)
 		boardOp(map[string]any{"op": "plan", "goal": goal, "steps": steps, "sizes": sizes})
 		fmt.Printf("plan set: %d steps\n", len(steps))
+		if os.Getenv("GOBLIN_KIND") == "orchestrator" {
+			if nv, err := tryNetwork(); err == nil {
+				fmt.Print(whoCanHelp(gather(nv)))
+			}
+		}
 	case "board": // for the orchestrator's plugin: {"state":"none|open|closed","questions":open ones,"helpers":busy ones}
 		b, _ := json.Marshal(boardState())
 		fmt.Println(string(b))

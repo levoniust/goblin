@@ -8,8 +8,8 @@ import (
 	"sync"
 )
 
-// The orchestrator's helper chats end with its job. Telling a model to stop them is not enough: one it started before it
-// had a plan was forgotten and stayed open (2026-12-13). So `finish` closes them, and `new` needs an open job.
+// The orchestrator's helper chats end with its job. Telling a model to stop them is not enough: it ended a job and forgot
+// the helper, whose chat stayed open all day (2026-12-13). So `finish` closes them, and `new` needs an open job.
 
 type jobHelper struct{ Host, Chat, State string }
 

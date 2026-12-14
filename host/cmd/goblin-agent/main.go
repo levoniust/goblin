@@ -27,6 +27,11 @@
 //	                                             every network model + OpenCode in DIR (local only);
 //	                                             GOBLIN_HARNESS=kilo uses Kilo Code and kilo.json instead
 //	--local-only (or GOBLIN_LOCAL_ONLY=1)        never start a launcher that is not on a local model
+//	goblin-agent new any NAME [--send FILE]... --prompt TEXT   a helper on the computer with the most room; FILEs go with
+//	                                             it; prints HOST ID
+//	goblin-agent get HOST PATH LOCALFILE         fetch a file from another computer
+//	--why TEXT                                   new HOST, the orchestrator's first helper while other computers have
+//	                                             room: why the job is one piece; without it: exit 8
 //	--keep                                       new: a chat for the user, not a helper: `finish` does not close it
 //	--force                                      new: start a Claude launcher even when its account is marked as not
 //	                                             working (usage limit, login, payment); without it: exit 5
@@ -133,7 +138,9 @@ func callT(h *hostRef, method, path string, body, out any, timeout time.Duration
 		addr, pin, u = l.addr, l.Pin, "/relay/"+h.ID+path
 	}
 	var rd io.Reader
-	if body != nil {
+	if raw, ok := body.([]byte); ok {
+		rd = bytes.NewReader(raw)
+	} else if body != nil {
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
@@ -148,10 +155,23 @@ func callT(h *hostRef, method, path string, body, out any, timeout time.Duration
 	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("%d %s", resp.StatusCode, strings.TrimSpace(string(data)))
 	}
+	if raw, ok := out.(*[]byte); ok {
+		*raw = data
+		return nil
+	}
 	if out != nil {
 		return json.Unmarshal(data, out)
 	}
 	return nil
+}
+
+// callRaw: a file's bytes as the request ([]byte) or the answer (*[]byte).
+func callRaw(h *hostRef, method, path string, body []byte, out any) error {
+	var in any
+	if body != nil {
+		in = body
+	}
+	return callT(h, method, path, in, out, 2*time.Minute)
 }
 
 func load() {
@@ -248,6 +268,12 @@ var localOnly = os.Getenv("GOBLIN_LOCAL_ONLY") == "1"
 // new --force: start a launcher whose account is marked as not working
 var force bool
 
+// new HOST --why TEXT: why the job's first helper gets it as one piece although other computers have room
+var why string
+
+// new any --send FILE: files the helper needs, copied to the computer it runs on
+var sendFiles []string
+
 // new --keep: a chat for the user, not a helper of this job: `finish` leaves it open
 var keep bool
 
@@ -284,6 +310,16 @@ func flags(in []string) (args []string, prompt string, asJSON bool) {
 			localOnly = true
 		case "--force":
 			force = true
+		case "--why":
+			if i+1 < len(in) {
+				why = in[i+1]
+				i++
+			}
+		case "--send":
+			if i+1 < len(in) {
+				sendFiles = append(sendFiles, in[i+1])
+				i++
+			}
 		case "--keep":
 			keep = true
 		case "--json":
@@ -332,6 +368,10 @@ func main() {
 	if len(a) == 0 {
 		fmt.Println(strings.SplitN(usage, "\n\n", 2)[0])
 		os.Exit(2)
+	}
+	if a[0] == "help" || a[0] == "--help" || a[0] == "-h" {
+		fmt.Println(strings.ReplaceAll(strings.SplitN(usage, "\n\n", 2)[0], " | ", "\n  goblin-agent "))
+		return
 	}
 	if a[0] == "pair" {
 		name := "goblin-agent"
@@ -463,12 +503,36 @@ func main() {
 		for _, l := range ls {
 			fmt.Printf("%s\t%s\t%s\n", l.Kind, l.Label, l.Command)
 		}
+	case "get":
+		need(4)
+		fetchFile(findHost(a[1]), a[2], a[3])
 	case "new":
 		need(3)
 		if !keep && os.Getenv("GOBLIN_KIND") == "orchestrator" && noJob() {
 			die(`no job is open, so this helper would never be closed. First: goblin-agent plan "<goal>" -- "<step>" ... (a chat your user asked for, to use themselves: add --keep)`)
 		}
+		anywhere := strings.EqualFold(a[1], "any")
+		if anywhere { // new any NAME: Goblin picks the computer and the program
+			host, kind := pickPlace(gather(network()), troubled())
+			if host == "" {
+				fmt.Fprintln(os.Stderr, "goblin-agent: no computer has a free place now: wait for a helper to finish")
+				os.Exit(7)
+			}
+			if len(a) > 3 && !strings.Contains(a[2], " ") { // new any KIND NAME: the kind depends on the computer
+				a = a[1:]
+			}
+			a = []string{"new", host, kind, a[2]}
+		}
 		h := findHost(a[1])
+		if !anywhere && !keep && strings.TrimSpace(why) == "" && os.Getenv("GOBLIN_KIND") == "orchestrator" {
+			if msg := onePiece(h.Name, boardHelpers(), gather(network())); msg != "" {
+				fmt.Fprintln(os.Stderr, msg)
+				os.Exit(8)
+			}
+		}
+		if len(sendFiles) > 0 || anywhere {
+			prompt += sendAll(h, sendFiles)
+		}
 		var ls []core.Launcher
 		if err := call(h, "GET", "/api/launchers", nil, &ls); err != nil {
 			die("%v", err)
@@ -510,15 +574,23 @@ func main() {
 		}
 		var made struct{ ID string }
 		if err := call(h, "POST", "/api/sessions", body, &made); err != nil {
+			if strings.Contains(err.Error(), "outside the allowed folders") {
+				die("%s does not allow a chat in %q, or that folder does not exist there. Make a folder inside its user's home folder first and use that", h.Name, body["cwd"])
+			}
 			die("%v", err)
 		}
-		fmt.Println(made.ID)
+		if anywhere {
+			fmt.Printf("%s %s\n", h.Name, made.ID)
+		} else {
+			fmt.Println(made.ID)
+		}
 		name := a[2]
 		if len(a) > 3 {
 			name = a[3]
 		}
 		if !keep {
 			reportHelper(h, made.ID, name, "working")
+			moreHelpers()
 		}
 	case "type":
 		need(4)
@@ -560,7 +632,7 @@ func main() {
 	}
 }
 
-const usage = `usage: goblin-agent pair [NAME] | hosts | list HOST | launchers HOST | new HOST KIND [NAME] [CWD] | type HOST CHAT TEXT | keys HOST CHAT KEY... | screen HOST CHAT [LINES] | stop HOST CHAT | nodes [--json] | models HOST | ask [HOST/]MODEL TEXT | ask [HOST/]MODEL|auto TEXT [--image F] [--audio F] | route [HOST/]MODEL [--json] | pause HOST | resume HOST | gateway [PORT] | orchestrate DIR | plan GOAL -- STEP... | step N STATE|DONE/ALL [NOTE] | update TEXT | ask-tim QUESTION [--option A]... [--wait S] | question ID | board | finish --done T [--not-done T] [--needs T] | review --task T [--diff F|-] [--tests F] [--not MODEL] [--model M]
+const usage = `usage: goblin-agent pair [NAME] | hosts | list HOST | launchers HOST | new HOST KIND [NAME] [CWD] | new any NAME [--send F]... --prompt T | get HOST PATH LOCALFILE | type HOST CHAT TEXT | keys HOST CHAT KEY... | screen HOST CHAT [LINES] | stop HOST CHAT | nodes [--json] | models HOST | ask [HOST/]MODEL TEXT | ask [HOST/]MODEL|auto TEXT [--image F] [--audio F] | route [HOST/]MODEL [--json] | pause HOST | resume HOST | gateway [PORT] | orchestrate DIR | plan GOAL -- STEP... | step N STATE|DONE/ALL [NOTE] | update TEXT | ask-tim QUESTION [--option A]... [--wait S] | question ID | board | finish --done T [--not-done T] [--needs T] | review --task T [--diff F|-] [--tests F] [--not MODEL] [--model M]
 
 `
 
@@ -640,6 +712,10 @@ func waitChat(h *hostRef, id string, max time.Duration) {
 		"idle": "done", "timeout": "working"}[state])
 }
 
+// stoppedByError: what the Pi extension reports when the model server broke off the reply (2026-12-13: a computer short
+// of memory did that to two of three helpers, and both counted as done).
+const stoppedByError = "STOPPED BY AN ERROR"
+
 // waitEnd prints how the wait ended and returns it ("trouble" = its account or model can't work).
 func waitEnd(h *hostRef, id string, max time.Duration) string {
 	end, seenWork := time.Now().Add(max), false
@@ -672,6 +748,11 @@ func waitEnd(h *hostRef, id string, max time.Duration) string {
 					fmt.Println(summary + " · " + text)
 					return "trouble"
 				}
+			}
+			if c.Status == "done" && strings.Contains(last, stoppedByError) {
+				fmt.Println("failed")
+				fmt.Println(last + "\nIts work is not finished. Stop this chat and give the same task to another computer: goblin-agent new any (it skips " + h.Name + " for the rest of this job).")
+				return "trouble"
 			}
 			fmt.Println(c.Status)
 			fmt.Println(last)
@@ -717,7 +798,16 @@ type nodeInfo struct {
 
 // nodes: what every computer can do right now (the orchestrator's planning input).
 func nodes(asJSON bool) {
-	nv := network()
+	out := gather(network())
+	if asJSON {
+		b, _ := json.MarshalIndent(out, "", "  ")
+		fmt.Println(string(b))
+		return
+	}
+	printNodes(out)
+}
+
+func gather(nv netView) []nodeInfo {
 	var out []nodeInfo
 	for _, h := range nv.Hosts {
 		n := nodeInfo{Name: h.Name, ID: h.ID, Online: h.Online, Hub: h.ID == nv.Hub, Via: h.Via}
@@ -764,11 +854,10 @@ func nodes(asJSON bool) {
 		}
 		out = append(out, n)
 	}
-	if asJSON {
-		b, _ := json.MarshalIndent(out, "", "  ")
-		fmt.Println(string(b))
-		return
-	}
+	return out
+}
+
+func printNodes(out []nodeInfo) {
 	for _, n := range out {
 		state := "offline"
 		if n.Online {
@@ -787,6 +876,9 @@ func nodes(asJSON bool) {
 		}
 		if n.Load != nil && !n.Load.Accepting {
 			state += ", ROUTED WORK PAUSED"
+		}
+		if n.inUse() {
+			state += ", IN USE BY SOMEBODY (its GPU is busy, not with our models): leave it alone"
 		}
 		fmt.Printf("%s (%s): %s\n", n.Name, n.ID, state)
 		if n.Load != nil {

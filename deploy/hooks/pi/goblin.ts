@@ -29,6 +29,7 @@ export default function (pi: any) {
   if (!process.env.GOBLIN_KIND) return; // not a Goblin chat
   const bin = goblinBin();
   let lastText = "";
+  let failed = ""; // the model server's error that ended the last reply ("" = it ended normally)
 
   const send = (name: string, extra: Record<string, unknown> = {}) => {
     try {
@@ -43,7 +44,7 @@ export default function (pi: any) {
 
   pi.on("before_agent_start", async (event: any) => {
     if (event?.messageType !== "user") return;
-    lastText = "";
+    lastText = failed = "";
     send("UserPromptSubmit", { prompt: String(event.prompt ?? "") });
   });
   // Pi has no approval system of its own: any dialog an extension opens (permission gate, question) is a prompt
@@ -60,10 +61,12 @@ export default function (pi: any) {
     if (event?.message?.role !== "assistant") return;
     const t = textOf(event.message);
     if (t) lastText = t;
+    failed = event.message.stopReason === "error" ? String(event.message.errorMessage || "no reason given") : "";
   });
   // agent_settled = Pi will not continue on its own (agent_end can be followed by retries / queued messages)
   pi.on("agent_settled", async (event: any) => {
     if (event?.aborted) send("Notification", { message: "Stopped: waiting for your input" });
+    else if (failed) send("Stop", { last_assistant_message: `STOPPED BY AN ERROR, not finished: ${failed}` }); // goblin-agent looks for these words
     else send("Stop", { last_assistant_message: lastText || "Finished." });
   });
   pi.on("session_shutdown", async (event: any) => {
