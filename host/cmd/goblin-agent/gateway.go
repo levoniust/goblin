@@ -256,6 +256,16 @@ func orchestrate(dir string, args []string) {
 			k.Env = append(k.Env, "GOBLIN_REVIEWERS="+r)
 		}
 	}
+	if os.Getenv("GOBLIN_MODELS") == "" { // DIR/models.txt: the user's own order of models, strongest first
+		if m := reviewersFile(filepath.Join(dir, "models.txt")); m != "" {
+			k.Env = append(k.Env, "GOBLIN_MODELS="+m)
+		}
+	}
+	go func() { // a computer or model that is new here: measured before the first job needs it
+		if nv, err := tryNetwork(); err == nil {
+			measureLater(allPlaces(gather(nv)))
+		}
+	}()
 	start := time.Now()
 	err = k.Run()
 	if err != nil && time.Since(start) < 5*time.Second {

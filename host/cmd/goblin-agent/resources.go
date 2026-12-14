@@ -5,17 +5,17 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
+	"time"
 )
 
 // The orchestrator saw three free places on another computer and still gave a job of several parts to one helper
 // (2026-12-13). So `plan` tells it, at the moment it decides, who has room now.
 
 // inUse: somebody is using this computer's GPU for something else (a game): no request runs on its models, yet it is busy.
-// Not asked of the hub: that is the primary computer, which also does other work of the house (pictures, speech).
+// Not asked of the orchestrator's own computer: that also does other work of the house (pictures, speech).
 func (n nodeInfo) inUse() bool {
-	if n.Load == nil || n.Hub {
+	if n.Load == nil || n.Home {
 		return false
 	}
 	for _, s := range n.Load.Servers {
@@ -31,127 +31,33 @@ func (n nodeInfo) inUse() bool {
 	return false
 }
 
-// place: what a helper started on this computer now would run on (kind "" = no room, or leave it alone).
-type place struct {
-	Host, Kind, Model string
-	Used, Free        int
-	Hub               bool
-}
-
-func (n nodeInfo) place() place {
-	if !n.Online || n.inUse() || (!n.Power.AC && n.Power.Battery >= 0) || (n.Load != nil && !n.Load.Accepting) {
-		return place{}
-	}
-	for _, r := range n.Room {
-		for _, l := range n.Launchers {
-			if r.Free > 0 && !l.Orchestrator && strings.EqualFold(l.ModelID(), r.Model) && missing(l, n.Models) == "" {
-				return place{n.Name, l.Kind, r.Model, r.Used, r.Free, n.Hub}
-			}
-		}
-	}
-	return place{}
-}
-
-// pickPlace: the computer with the fewest agents at work, another one before the primary when they are equal. Only
-// computers with the primary's model, and none where a helper of this job broke down (avoid), so a job is not quietly done by a weaker one (a small model is for who names it).
-func pickPlace(ns []nodeInfo, avoid []string) (host, kind string) {
-	house := ""
-	for _, n := range ns {
-		if n.Hub && len(n.Room) > 0 {
-			house = n.Room[0].Model
-		}
-	}
-	var best place
-	for _, n := range ns {
-		p := n.place()
-		if p.Kind == "" || slices.Contains(avoid, p.Host) || (house != "" && !strings.EqualFold(p.Model, house)) {
-			continue
-		}
-		if best.Kind == "" || p.Used < best.Used || (p.Used == best.Used && best.Hub) {
-			best = p
-		}
-	}
-	return best.Host, best.Kind
-}
-
+// whoCanHelp: said when the orchestrator makes its plan.
 func whoCanHelp(ns []nodeInfo) string {
-	var l []string
-	for _, n := range ns {
-		if p := n.place(); p.Kind != "" {
-			l = append(l, fmt.Sprintf("%s (%s, %s): %d", p.Host, p.Kind, p.Model, p.Free))
-		}
-	}
-	if len(l) == 0 {
+	next := whereNext(allPlaces(ns), 6)
+	if next == "" {
 		return ""
 	}
-	return "Room for helpers now: " + strings.Join(l, "; ") + ".\n" +
-		"Does a step cover several big things that can be done apart? Then run plan again with one step for each, " +
-		"and start one helper for each at the same time:\n" +
-		"  goblin-agent new any \"<name>\" --send <file it needs> --prompt \"<task>\"   (Goblin picks the computer, the files go with it)\n" +
-		"One helper for a small job, or when each part needs the one before it. Changing a project's code: new HOST KIND ... where the project is.\n"
+	return "Goblin gives each agent you start the strongest and fastest free place on the network. The next ones go to:\n" + next +
+		"Parts that do not need each other's result: one step and one agent EACH, all started before you wait for any:\n" +
+		"  goblin-agent new any \"Worker: <name>\" --send <file or folder> --prompt \"<task>\"     (files go along)\n" +
+		"  goblin-agent new any \"Worker: <name>\" --repo <git project> --prompt \"<task>\"       (a project goes along, the work comes back on a branch)\n" +
+		"Only a job of a minute or two, or parts that need the one before: one agent.\n"
 }
 
-// moreHelpers: one helper is at work on this job. Is there more that could start now?
-func moreHelpers() {
-	if b := job(); os.Getenv("GOBLIN_KIND") != "orchestrator" || b == nil || b.openSteps() == "" || boardState().Helpers != 1 {
-		return
-	}
-	if host, _ := pickPlace(gather(network()), troubled()); host != "" {
-		fmt.Fprintf(os.Stderr, "There is room for more (next: %s). If another part does not need this one's result, start it now too, before you wait: goblin-agent new any ...\n", host)
-	}
-}
-
-// onePiece: "" = go ahead. The orchestrator's first helper of a job, started by name while another computer has room, needs
-// a reason. Advice did not work: with the same text as a hint it gave three separate files to one helper (2026-12-13).
-func onePiece(host string, helpers int, ns []nodeInfo) string {
-	var others []string
-	for _, n := range ns {
-		if p := n.place(); p.Kind != "" && p.Host != host {
-			others = append(others, fmt.Sprintf("%s: %d", p.Host, p.Free))
-		}
-	}
-	if helpers > 0 || len(others) == 0 {
+// byName: "" = go ahead. The orchestrator names a computer itself only with a reason: left to choose, it put every agent
+// on its own computer (2026-12-13), and advice did not change that.
+func byName(host string, ns []nodeInfo) string {
+	ps := nextPlaces(allPlaces(ns), loadKnowledge(), modelOrder(), 1)
+	if len(ps) == 0 {
 		return ""
 	}
-	return "Not started yet: is this really one piece? Other computers have room too (" + strings.Join(others, "; ") + ").\n" +
-		"- It has parts that can be done apart and are each real work (five minutes or more): split it. Run plan again with one step for each, then one " +
-		"`goblin-agent new any \"<name>\" --send <file> --prompt \"<task>\"` for each, all before you wait. At the end you or one more helper put the parts together.\n" +
-		"- It is small (all of it in a few minutes: splitting would only make it slower), or one change in one project, or each part needs the one before it, or it must run here: the same command again with --why \"<reason>\"."
-}
-
-// troubled: the computers where a helper of this job broke down.
-func troubled() []string {
-	if job() == nil {
-		return nil
-	}
-	h, path := ownBoard()
-	var b struct {
-		Updates []struct{ Text string }
-	}
-	call(h, "GET", path, nil, &b)
-	var out []string
-	for _, u := range b.Updates { // the helper's own state is gone once it is stopped, the news stays
-		if x, ok := strings.CutPrefix(u.Text, "The helper on "); ok {
-			if host, _, ok := strings.Cut(x, " ran into trouble"); ok {
-				out = append(out, host)
-			}
-		}
-	}
-	return out
-}
-
-// boardHelpers: how many helpers this job has had.
-func boardHelpers() int {
-	h, path := ownBoard()
-	var b struct{ Helpers []jobHelper }
-	if call(h, "GET", path, nil, &b) != nil {
-		return 1 // can't tell: never in the way
-	}
-	return len(b.Helpers)
+	return "Not started: Goblin chooses the computer, the strongest and fastest free place first (now: " + ps[0].Host + "). Use\n" +
+		"  goblin-agent new any \"<name>\" --send <file or folder> --prompt \"<task>\"   or, for a git project,   --repo <project folder>\n" +
+		"Only when the work cannot leave " + host + " (it needs keys, notes, services or programs that are only there): the same command again with --why \"<what it needs there>\"."
 }
 
 // sendAll copies files to a computer and returns the lines for the helper's prompt.
-func sendAll(h *hostRef, files []string) string {
+func sendAll(h *hostRef, files []string, folder string) string {
 	s := "\n\n(From Goblin) "
 	if len(files) > 0 {
 		s += "Your files on this computer:"
@@ -168,8 +74,8 @@ func sendAll(h *hostRef, files []string) string {
 		}
 		s += "\n"
 	}
-	return s + "Work only with these and with what you make yourself: put new files in a new folder of your own under goblin-work in your home folder, " +
-		"nowhere else. Write your full result to one file there (long messages get cut off on the way), and end with a message of two or three sentences and that file's full path."
+	return s + "Work only with these and with what you make yourself. Put new files in a new folder of your own inside " + folder + ", nowhere else " +
+		"(make it if it is not there). Write your full result to one file there (long messages get cut off on the way), and end with a message of two or three sentences and that file's full path."
 }
 
 // filesIn: a folder stands for the files in it (not deeper).
@@ -205,4 +111,70 @@ func fetchFile(h *hostRef, from, to string) {
 		die("get: %v", err)
 	}
 	fmt.Printf("%s (%d bytes)\n", to, len(b))
+}
+
+// tooBig: a big step is several agents' work (2026-12-13: six files to review became one step "[big]" and one agent, while
+// the fastest computer had nothing to do; that agent ran out of room). "" = fine.
+func tooBig(steps []string, sizes []int) string {
+	for i, n := range sizes {
+		if n == 3 {
+			return fmt.Sprintf("Plan not set: step %d (%q) is [big], so it is more than one agent's work. Divide it into parts that do not need each other's "+
+				"result (one per file, topic, page, component, test group ...): one step and one agent for each, then a last step that puts the results together. "+
+				"Then plan again, with no step [big].\nOnly when it really cannot be divided (each part needs the one before it): the same plan again with "+
+				"--one-piece \"<why>\" before the goal.", i+1, steps[i])
+		}
+	}
+	return ""
+}
+
+const sendLimit = 24 << 20
+
+// canTravel: the first time a computer is named with a reason although its folder could simply go along ("the report has to
+// be written here" was such a reason, 2026-12-13), Goblin shows the command that does that. The second time it goes ahead.
+func canTravel(host, name, folder string, ns []nodeInfo) string {
+	ps := nextPlaces(allPlaces(ns), loadKnowledge(), modelOrder(), 1)
+	if len(ps) == 0 || ps[0].Host == host {
+		return ""
+	}
+	for _, n := range ns {
+		if n.Name == host && !n.Home { // a folder on another computer: not seen from here
+			return ""
+		}
+	}
+	how := travels(folder)
+	if how == "" {
+		return ""
+	}
+	asked := filepath.Join(dir, "asked-"+slug(name))
+	if fi, err := os.Stat(asked); err == nil && time.Since(fi.ModTime()) < 10*time.Minute {
+		os.Remove(asked)
+		return ""
+	}
+	os.WriteFile(asked, nil, 0o600)
+	return "Not started: " + ps[0].Host + " is free and goes first, and these files can go along:\n" +
+		"  goblin-agent new any \"" + name + "\" " + how + " --prompt \"<task>\"\n" +
+		"The result comes back with goblin-agent get, or on a branch, and you put it where it belongs: that it has to end up on " + host + " is no reason. " +
+		"Several parts that do not need each other: one agent each.\n" +
+		"Only when the work needs keys, notes, services or programs of " + host + ": the same command once more."
+}
+
+// travels: how a folder goes to another computer, "" = it cannot (too big, too many files, not there).
+func travels(folder string) string {
+	if _, err := os.Stat(filepath.Join(folder, ".git")); err == nil {
+		return "--repo " + folder
+	}
+	ents, err := os.ReadDir(folder)
+	if err != nil {
+		return ""
+	}
+	size, n := int64(0), 0
+	for _, e := range ents {
+		if fi, err := e.Info(); err == nil && fi.Mode().IsRegular() {
+			size, n = size+fi.Size(), n+1
+		}
+	}
+	if n == 0 || n > 50 || size > sendLimit {
+		return ""
+	}
+	return "--send " + folder + "   (or only the files this part needs)"
 }

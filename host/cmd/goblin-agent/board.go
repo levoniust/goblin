@@ -234,11 +234,17 @@ func boardCmd(a []string, opts []string, wait time.Duration) bool {
 			die(`plan GOAL -- "step 1" "step 2" ...`)
 		}
 		steps, sizes := planSteps(steps)
+		if msg := tooBig(steps, sizes); msg != "" && onePiece == "" && os.Getenv("GOBLIN_KIND") == "orchestrator" {
+			fmt.Fprintln(os.Stderr, msg)
+			quit(8)
+		}
 		boardOp(map[string]any{"op": "plan", "goal": goal, "steps": steps, "sizes": sizes})
 		fmt.Printf("plan set: %d steps\n", len(steps))
 		if os.Getenv("GOBLIN_KIND") == "orchestrator" {
 			if nv, err := tryNetwork(); err == nil {
-				fmt.Print(whoCanHelp(gather(nv)))
+				ns := gather(nv)
+				measureLater(allPlaces(ns))
+				fmt.Print(whoCanHelp(ns))
 			}
 		}
 	case "board": // for the orchestrator's plugin: {"state":"none|open|closed","questions":open ones,"helpers":busy ones}

@@ -61,7 +61,8 @@ export default function (pi: any) {
     if (event?.message?.role !== "assistant") return;
     const t = textOf(event.message);
     if (t) lastText = t;
-    failed = event.message.stopReason === "error" ? String(event.message.errorMessage || "no reason given") : "";
+    failed = event.message.stopReason === "error" ? String(event.message.errorMessage || "no reason given")
+      : event.message.stopReason === "length" ? "answer length used up before it was done" : "";
   });
   // agent_settled = Pi will not continue on its own (agent_end can be followed by retries / queued messages)
   pi.on("agent_settled", async (event: any) => {

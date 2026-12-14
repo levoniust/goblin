@@ -59,6 +59,7 @@ type nodeLoad struct {
 
 type modelServer struct {
 	Name      string
+	Kind      string
 	Up        bool
 	AliasOf   string `json:"alias_of"` // another address of a server already listed (0.7.0)
 	Manual    bool
@@ -68,6 +69,7 @@ type modelServer struct {
 
 type serverModel struct {
 	ID, State  string
+	File       string
 	Inputs     []string
 	Preferred  bool
 	Ctx, Slots int

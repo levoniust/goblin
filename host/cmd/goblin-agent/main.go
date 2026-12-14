@@ -27,11 +27,12 @@
 //	                                             every network model + OpenCode in DIR (local only);
 //	                                             GOBLIN_HARNESS=kilo uses Kilo Code and kilo.json instead
 //	--local-only (or GOBLIN_LOCAL_ONLY=1)        never start a launcher that is not on a local model
-//	goblin-agent new any NAME [--send FILE]... --prompt TEXT   a helper on the computer with the most room; FILEs go with
-//	                                             it; prints HOST ID
+//	goblin-agent new any NAME [--send FILE|FOLDER]... [--repo DIR] --prompt TEXT   a helper on the strongest, then fastest
+//	                                             free place on the network; files or a git project go with it; prints HOST ID
+//	goblin-agent speeds [--force]                measure new computers (--force: all), print where the next agents would go
 //	goblin-agent get HOST PATH LOCALFILE         fetch a file from another computer
-//	--why TEXT                                   new HOST, the orchestrator's first helper while other computers have
-//	                                             room: why the job is one piece; without it: exit 8
+//	--why TEXT                                   new HOST in the orchestrator: what the work needs on that computer; without
+//	                                             it Goblin chooses (exit 8)
 //	--keep                                       new: a chat for the user, not a helper: `finish` does not close it
 //	--force                                      new: start a Claude launcher even when its account is marked as not
 //	                                             working (usage limit, login, payment); without it: exit 5
@@ -89,7 +90,13 @@ var (
 
 func die(f string, a ...any) {
 	fmt.Fprintf(os.Stderr, "goblin-agent: "+f+"\n", a...)
-	os.Exit(1)
+	quit(1)
+}
+
+// quit: os.Exit does not run deferred calls, so a lock this process holds is given back here.
+func quit(code int) {
+	held.Range(func(k, _ any) bool { os.Remove(k.(string)); return true })
+	os.Exit(code)
 }
 
 func pinned(pin string, t time.Duration) *http.Client {
@@ -268,11 +275,17 @@ var localOnly = os.Getenv("GOBLIN_LOCAL_ONLY") == "1"
 // new --force: start a launcher whose account is marked as not working
 var force bool
 
-// new HOST --why TEXT: why the job's first helper gets it as one piece although other computers have room
+// plan --one-piece TEXT: why a big step cannot be divided
+var onePiece string
+
+// new HOST --why TEXT: why the orchestrator names the computer itself
 var why string
 
 // new any --send FILE: files the helper needs, copied to the computer it runs on
 var sendFiles []string
+
+// new any --repo DIR: a git project the helper works on, sent as a bundle; its work comes back as one
+var sendRepoDir string
 
 // new --keep: a chat for the user, not a helper of this job: `finish` leaves it open
 var keep bool
@@ -313,6 +326,16 @@ func flags(in []string) (args []string, prompt string, asJSON bool) {
 		case "--why":
 			if i+1 < len(in) {
 				why = in[i+1]
+				i++
+			}
+		case "--one-piece":
+			if i+1 < len(in) {
+				onePiece = in[i+1]
+				i++
+			}
+		case "--repo":
+			if i+1 < len(in) {
+				sendRepoDir = in[i+1]
 				i++
 			}
 		case "--send":
@@ -503,6 +526,8 @@ func main() {
 		for _, l := range ls {
 			fmt.Printf("%s\t%s\t%s\n", l.Kind, l.Label, l.Command)
 		}
+	case "speeds":
+		speedsCmd(force)
 	case "get":
 		need(4)
 		fetchFile(findHost(a[1]), a[2], a[3])
@@ -512,26 +537,49 @@ func main() {
 			die(`no job is open, so this helper would never be closed. First: goblin-agent plan "<goal>" -- "<step>" ... (a chat your user asked for, to use themselves: add --keep)`)
 		}
 		anywhere := strings.EqualFold(a[1], "any")
+		unlock, cwd, back := func() {}, "", ""
+		var ns []nodeInfo
 		if anywhere { // new any NAME: Goblin picks the computer and the program
-			host, kind := pickPlace(gather(network()), troubled())
-			if host == "" {
-				fmt.Fprintln(os.Stderr, "goblin-agent: no computer has a free place now: wait for a helper to finish")
-				os.Exit(7)
+			unlock = lock("place", 90*time.Second) // until this agent is there and counted
+			defer unlock()
+			ns = gather(network())
+			next := nextPlaces(allPlaces(ns), loadKnowledge(), modelOrder(), 1)
+			if len(next) == 0 {
+				unlock()
+				fmt.Fprintln(os.Stderr, "goblin-agent: every place on the network is taken: wait for a helper to finish, then start this one")
+				quit(7)
 			}
 			if len(a) > 3 && !strings.Contains(a[2], " ") { // new any KIND NAME: the kind depends on the computer
 				a = a[1:]
 			}
-			a = []string{"new", host, kind, a[2]}
+			a = []string{"new", next[0].Host, next[0].Kind, a[2]}
 		}
 		h := findHost(a[1])
 		if !anywhere && !keep && strings.TrimSpace(why) == "" && os.Getenv("GOBLIN_KIND") == "orchestrator" {
-			if msg := onePiece(h.Name, boardHelpers(), gather(network())); msg != "" {
+			if msg := byName(h.Name, gather(network())); msg != "" {
 				fmt.Fprintln(os.Stderr, msg)
-				os.Exit(8)
+				quit(8)
 			}
 		}
-		if len(sendFiles) > 0 || anywhere {
-			prompt += sendAll(h, sendFiles)
+		if why != "" && !anywhere && !keep && len(a) > 4 && os.Getenv("GOBLIN_KIND") == "orchestrator" {
+			if msg := canTravel(h.Name, a[3], a[4], gather(network())); msg != "" {
+				fmt.Fprintln(os.Stderr, msg)
+				quit(8)
+			}
+		}
+		if len(sendFiles) > 0 || sendRepoDir != "" || anywhere {
+			var info struct{ Roots []string }
+			call(h, "GET", "/api/info", nil, &info)
+			folder := ""
+			cwd, folder = workFolder(info.Roots)
+			if sendRepoDir != "" {
+				var t string
+				t, back = sendRepo(h, sendRepoDir, a[len(a)-1], folder)
+				prompt += t
+			}
+			if len(sendFiles) > 0 || sendRepoDir == "" {
+				prompt += sendAll(h, sendFiles, folder)
+			}
 		}
 		var ls []core.Launcher
 		if err := call(h, "GET", "/api/launchers", nil, &ls); err != nil {
@@ -542,7 +590,7 @@ func main() {
 			if l.Kind == a[2] && !force && !l.Health.OK(time.Now()) {
 				fmt.Fprintf(os.Stderr, "goblin-agent: %s on %s is unavailable: Claude %s (%s). Use another Claude account, else a local model (--force starts it anyway)\n",
 					a[2], h.Name, l.Health.Summary(time.Local), l.Health.Detail)
-				os.Exit(5)
+				quit(5)
 			}
 		}
 		if localOnly {
@@ -559,7 +607,7 @@ func main() {
 		if !force { // 0.7.0: its model must be there, with a free place
 			if why, code := blocked(h, ls, a[2]); why != "" {
 				fmt.Fprintf(os.Stderr, "goblin-agent: %s on %s: %s. See `goblin-agent nodes` (--force starts it anyway)\n", a[2], h.Name, why)
-				os.Exit(code)
+				quit(code)
 			}
 		}
 		body := map[string]any{"kind": a[2], "prompt": prompt}
@@ -568,6 +616,9 @@ func main() {
 		}
 		if len(a) > 3 {
 			body["name"] = a[3]
+		}
+		if anywhere && cwd != "" {
+			body["cwd"] = cwd
 		}
 		if len(a) > 4 {
 			body["cwd"] = a[4]
@@ -590,7 +641,10 @@ func main() {
 		}
 		if !keep {
 			reportHelper(h, made.ID, name, "working")
-			moreHelpers()
+		}
+		unlock()
+		if back != "" {
+			fmt.Println(back)
 		}
 	case "type":
 		need(4)
@@ -632,7 +686,7 @@ func main() {
 	}
 }
 
-const usage = `usage: goblin-agent pair [NAME] | hosts | list HOST | launchers HOST | new HOST KIND [NAME] [CWD] | new any NAME [--send F]... --prompt T | get HOST PATH LOCALFILE | type HOST CHAT TEXT | keys HOST CHAT KEY... | screen HOST CHAT [LINES] | stop HOST CHAT | nodes [--json] | models HOST | ask [HOST/]MODEL TEXT | ask [HOST/]MODEL|auto TEXT [--image F] [--audio F] | route [HOST/]MODEL [--json] | pause HOST | resume HOST | gateway [PORT] | orchestrate DIR | plan GOAL -- STEP... | step N STATE|DONE/ALL [NOTE] | update TEXT | ask-tim QUESTION [--option A]... [--wait S] | question ID | board | finish --done T [--not-done T] [--needs T] | review --task T [--diff F|-] [--tests F] [--not MODEL] [--model M]
+const usage = `usage: goblin-agent pair [NAME] | hosts | list HOST | launchers HOST | new HOST KIND [NAME] [CWD] | new any NAME [--send F]... [--repo DIR] --prompt T | speeds [--force] | get HOST PATH LOCALFILE | type HOST CHAT TEXT | keys HOST CHAT KEY... | screen HOST CHAT [LINES] | stop HOST CHAT | nodes [--json] | models HOST | ask [HOST/]MODEL TEXT | ask [HOST/]MODEL|auto TEXT [--image F] [--audio F] | route [HOST/]MODEL [--json] | pause HOST | resume HOST | gateway [PORT] | orchestrate DIR | plan GOAL -- STEP... | step N STATE|DONE/ALL [NOTE] | update TEXT | ask-tim QUESTION [--option A]... [--wait S] | question ID | board | finish --done T [--not-done T] [--needs T] | review --task T [--diff F|-] [--tests F] [--not MODEL] [--model M]
 
 `
 
@@ -751,7 +805,10 @@ func waitEnd(h *hostRef, id string, max time.Duration) string {
 			}
 			if c.Status == "done" && strings.Contains(last, stoppedByError) {
 				fmt.Println("failed")
-				fmt.Println(last + "\nIts work is not finished. Stop this chat and give the same task to another computer: goblin-agent new any (it skips " + h.Name + " for the rest of this job).")
+				if !strings.Contains(last, "answer length used up") { // that says nothing about the computer
+					brokeDown(h.Name, id)
+				}
+				fmt.Println(last + "\nIts work is not finished, but it still knows what it did. Once: goblin-agent type " + h.Name + " " + id + " \"go on where you stopped\", then wait again. Fails again: stop it and give the same task to goblin-agent new any, or split it into smaller parts.")
 				return "trouble"
 			}
 			fmt.Println(c.Status)
@@ -782,7 +839,8 @@ func waitEnd(h *hostRef, id string, max time.Duration) string {
 type nodeInfo struct {
 	Name, ID string
 	Online   bool
-	Hub      bool
+	Hub      bool // the network's meeting point; it moves when computers come and go
+	Home     bool // the computer this runs on: the orchestrator's own, the primary one
 	Via      string
 	Power    struct {
 		AC      bool `json:"ac"`
@@ -810,7 +868,7 @@ func nodes(asJSON bool) {
 func gather(nv netView) []nodeInfo {
 	var out []nodeInfo
 	for _, h := range nv.Hosts {
-		n := nodeInfo{Name: h.Name, ID: h.ID, Online: h.Online, Hub: h.ID == nv.Hub, Via: h.Via}
+		n := nodeInfo{Name: h.Name, ID: h.ID, Online: h.Online, Hub: h.ID == nv.Hub, Home: h.ID == st.Local.ID, Via: h.Via}
 		if h.Online {
 			r := h.hostRef
 			var info struct {
