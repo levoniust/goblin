@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,7 +18,7 @@ func dial(t *testing.T, hostKey ed25519.PrivateKey, allow ed25519.PublicKey, aut
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
-	s := &Server{HostKey: hostKey, Log: t.Logf, Allow: func(p ed25519.PublicKey) (string, bool) { return "friend", p.Equal(allow) }}
+	s := &Server{HostKey: hostKey, Log: func(string, ...any) {}, Allow: func(p ed25519.PublicKey) (string, bool) { return "friend", p.Equal(allow) }}
 	go func() {
 		c, err := ln.Accept()
 		if err == nil {
@@ -63,6 +64,12 @@ func TestAccess(t *testing.T) {
 	ses.RequestPty("xterm", 24, 80, nil)
 	if b, err := ses.Output("exit 5"); err == nil || err.(*ssh.ExitError).ExitStatus() != 5 {
 		t.Fatalf("terminal exit code: %v %q", err, b)
+	}
+	// a script's terminal of size 0 x 0 works, and long output arrives whole
+	ses, _ = c.NewSession()
+	ses.RequestPty("xterm", 0, 0, nil)
+	if b, err := ses.Output("stty size; seq 200000; echo the-end"); err != nil || !strings.HasPrefix(string(b), "24 80") || !strings.Contains(string(b), "the-end") || len(b) < 1400000 {
+		t.Fatalf("0 x 0 terminal: %v, %d bytes", err, len(b))
 	}
 	// remote forwarding is not offered
 	if _, err := c.Listen("tcp", "127.0.0.1:0"); err == nil {

@@ -81,6 +81,11 @@ func New(home, name string, port int) *Net {
 	// VPN out of its own tunnel; Goblin makes no tunnel interface, and a normal Tailscale with an exit node (or another
 	// VPN) blocks connections that go around it (seen on a Windows laptop, 2026-12-16).
 	netns.SetEnabled(false)
+	// Going through that other VPN, our packets must fit inside its packets (1280 for Tailscale); the library's 1280 becomes
+	// up to 1360 on the wire, which gets cut up and made copies over mobile data more than ten times slower.
+	if os.Getenv("TS_DEBUG_MTU") == "" {
+		envknob.Setenv("TS_DEBUG_MTU", "1200")
+	}
 	n := &Net{home: home, name: name, port: port, phase: "off", kick: make(chan struct{}, 1)}
 	core.ReadJSON(n.statePath(), &n.st)
 	if f, err := core.OpenLogFile(home, "private-net.log"); err == nil {

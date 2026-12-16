@@ -14,6 +14,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// A Windows terminal switches special keyboard and focus modes on in the caller's terminal. Its own reset at the end can
+// get lost when the command is over, so it is always sent once more.
+const ptyReset = "\x1b[?9001l\x1b[?1004l\x1b[?25h"
+
 // Commands go through cmd.exe, like Windows' own SSH server, so the same command lines work.
 func comspec() string {
 	if s := os.Getenv("ComSpec"); s != "" {

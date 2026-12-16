@@ -153,7 +153,7 @@ func (s *Server) meshSSH(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer in.CloseNow()
-	pipe(r.Context(), in, out)
+	s.pipe(r.Context(), in, out, m.ID, to)
 }
 
 func (s *Server) acceptSSH(w http.ResponseWriter, r *http.Request) {
@@ -227,10 +227,11 @@ func (s *Server) uiSSH(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer in.CloseNow()
-	pipe(r.Context(), in, out)
+	s.pipe(r.Context(), in, out, r.URL.Query().Get("to"))
 }
 
-func pipe(ctx context.Context, a, b *websocket.Conn) {
+// pipe carries a session until either side ends, or one of these hosts is removed from the network.
+func (s *Server) pipe(ctx context.Context, a, b *websocket.Conn, hosts ...string) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	a.SetReadLimit(-1)
@@ -255,7 +256,22 @@ func pipe(ctx context.Context, a, b *websocket.Conn) {
 	}
 	go cp(x, y)
 	go cp(y, x)
-	<-done
+	t := time.NewTicker(5 * time.Second)
+	defer t.Stop()
+	for open := true; open; {
+		select {
+		case <-done:
+			open = false
+		case <-t.C:
+			for _, id := range hosts {
+				if _, ok := s.log.Get(id); !ok {
+					a.CloseNow() // at once: a removed host gets no say in it
+					b.CloseNow()
+					return
+				}
+			}
+		}
+	}
 	x.Close()
 	y.Close()
 }

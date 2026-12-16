@@ -12,7 +12,7 @@ import (
 )
 
 func TestNames(t *testing.T) {
-	for in, want := range map[string]string{"Laptop": "laptop", "Sam's PC": "sam-s-pc", "3090 box": "pc-3090-box", "äö": "pc"} {
+	for in, want := range map[string]string{"Den-PC": "den-pc", "Ann's PC": "ann-s-pc", "3090 box": "pc-3090-box", "äö": "pc"} {
 		if got := Slug(in); got != want {
 			t.Errorf("Slug(%q) = %q, want %q", in, got, want)
 		}

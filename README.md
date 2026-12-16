@@ -16,6 +16,8 @@ talks to Goblin only through the documented client API, so either can be upgrade
 - **One network, no single point of failure.** Computers find each other on the LAN and over Tailscale. Any computer
   can be the hub; when the hub goes away another takes over. Every computer is also a switch: when the app (or another
   computer) can't reach a computer directly, its requests are passed on through the ones that can, up to three steps.
+- **Private network and SSH (optional).** With your own Headscale server the computers reach each other on any network,
+  and can SSH to one another, with nothing else to install. See `docs/PRIVATE-NETWORK.md`.
 - **Status and alerts.** Harnesses report what a chat is doing through `goblin hook` (Claude Code hooks, a Pi
   extension and a Kilo plugin are in `deploy/hooks`): each chat is *working*, *needs permission*, *has a question* or
   *done*, and the app gets an alert the moment that changes.
@@ -46,8 +48,10 @@ talks to Goblin only through the documented client API, so either can be upgrade
 goblin init [-name N]       set up this computer and choose the Goblin PIN
 goblin pair                 pairing link + QR for Switchboard (needs the PIN)
 goblin join HOST:8200       ask another computer's network to let this one in
+goblin invite               one-time link to join from any network (private network, needs the PIN)
 goblin approve ID           approve a waiting computer or device (needs the PIN)
 goblin remove ID            remove a computer or device for good (needs the PIN)
+goblin ssh NAME [COMMAND]   SSH to another computer of the network (needs the private network)
 goblin status               network, hub and waiting requests
 goblin test                 ask for a new hub test
 goblin ui                   this computer's page

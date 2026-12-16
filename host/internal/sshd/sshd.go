@@ -42,14 +42,13 @@ func (s *Server) Serve(ctx context.Context, nc net.Conn) error {
 	if err != nil {
 		return err
 	}
-	var caller ed25519.PublicKey
 	cfg := &ssh.ServerConfig{MaxAuthTries: 3, ServerVersion: "SSH-2.0-Goblin",
 		PublicKeyCallback: func(_ ssh.ConnMetadata, k ssh.PublicKey) (*ssh.Permissions, error) {
 			if ck, ok := k.(ssh.CryptoPublicKey); ok {
 				if p, ok := ck.CryptoPublicKey().(ed25519.PublicKey); ok {
 					if name, ok := s.Allow(p); ok {
-						caller = p
-						return &ssh.Permissions{Extensions: map[string]string{"name": name}}, nil
+						// a client may offer several keys; only these permissions belong to the one it proved to have
+						return &ssh.Permissions{Extensions: map[string]string{"name": name, "key": string(p)}}, nil
 					}
 				}
 			}
@@ -63,7 +62,7 @@ func (s *Server) Serve(ctx context.Context, nc net.Conn) error {
 	}
 	nc.SetDeadline(time.Time{})
 	defer c.Close()
-	who := c.Permissions.Extensions["name"]
+	who, caller := c.Permissions.Extensions["name"], ed25519.PublicKey(c.Permissions.Extensions["key"])
 	s.Log("ssh: %s connected", who)
 	defer s.Log("ssh: %s disconnected", who)
 	ctx, cancel := context.WithCancel(ctx)
@@ -193,7 +192,7 @@ func (s *Server) session(ctx context.Context, who string, ch ssh.Channel, reqs <
 			if len(r.Payload) >= 8 {
 				c, rw := binary.BigEndian.Uint32(r.Payload), binary.BigEndian.Uint32(r.Payload[4:])
 				mu.Lock()
-				if p != nil {
+				if p != nil && c > 0 && rw > 0 {
 					p.Resize(int(min(c, 1000)), int(min(rw, 1000)))
 				}
 				mu.Unlock()
@@ -218,7 +217,7 @@ func (s *Server) session(ctx context.Context, who string, ch ssh.Channel, reqs <
 			if pr != nil {
 				q, e := *pr, env
 				go func() {
-					np, err := startPty(cmd, append(e, "TERM="+q.Term), int(min(q.Cols, 1000)), int(min(q.Rows, 1000)))
+					np, err := startPty(cmd, append(e, "TERM="+q.Term), size(q.Cols, 80), size(q.Rows, 24))
 					if err != nil {
 						fmt.Fprintf(ch, "goblin: %v\r\n", err)
 						exit(ch, 127)
@@ -278,15 +277,63 @@ func (s *Server) runPty(ctx context.Context, ch ssh.Channel, p proc) {
 	stop := context.AfterFunc(ctx, func() { p.Close() })
 	defer stop()
 	go io.Copy(p, ch)
-	out := make(chan struct{})
-	go func() { io.Copy(ch, p); close(out) }()
+	out, w := make(chan struct{}), &lastWrite{w: ch}
+	go func() { io.Copy(w, p); close(out) }()
 	code := p.Wait()
-	select { // let the last output through
-	case <-out:
-	case <-time.After(500 * time.Millisecond):
+	// Let the last output through, however slow the connection. A Windows terminal doesn't end by itself, so it is
+	// finished when nothing came for a moment.
+	for start := time.Now(); ; {
+		select {
+		case <-out:
+		case <-ctx.Done():
+		case <-time.After(50 * time.Millisecond):
+			if !w.idle(start, 400*time.Millisecond) {
+				continue
+			}
+		}
+		break
 	}
 	p.Close()
+	if ctx.Err() == nil {
+		io.WriteString(w, ptyReset)
+	}
 	exit(ch, code)
+}
+
+// size: programs without a real window ask for a 0 x 0 terminal, which Windows refuses.
+func size(n, def uint32) int {
+	if n == 0 {
+		return int(def)
+	}
+	return int(min(n, 1000))
+}
+
+// lastWrite remembers when output last went out, and whether some is going out right now.
+type lastWrite struct {
+	w    io.Writer
+	one  sync.Mutex // an SSH channel takes one writer at a time
+	mu   sync.Mutex
+	busy bool
+	at   time.Time
+}
+
+func (l *lastWrite) Write(b []byte) (int, error) {
+	l.one.Lock()
+	defer l.one.Unlock()
+	l.mu.Lock()
+	l.busy = true
+	l.mu.Unlock()
+	n, err := l.w.Write(b)
+	l.mu.Lock()
+	l.busy, l.at = false, time.Now()
+	l.mu.Unlock()
+	return n, err
+}
+
+func (l *lastWrite) idle(since time.Time, d time.Duration) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return !l.busy && time.Since(since) > d && time.Since(l.at) > d
 }
 
 func (s *Server) runPlain(ctx context.Context, ch ssh.Channel, cmd string, env []string) {

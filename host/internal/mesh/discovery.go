@@ -235,7 +235,7 @@ func (m *Mesh) probe(addr string) {
 	// an invite says whom to ask: stay with it. Otherwise a request only ever moves within the network it asked.
 	chosen := m.joining != nil && (isPrivate(m.joining.Addr) || m.joining.Net != "" && m.joining.Net != w.Net)
 	m.mu.Unlock()
-	if m.freshLone() && !w.Fresh && !chosen {
+	if m.freshLone() && !w.Fresh && !chosen && !m.isHome { // the home computer is where a network starts
 		m.StartJoin(addr, w.Pin, w.Net)
 	}
 }
@@ -337,6 +337,9 @@ func (m *Mesh) joinStep(ctx context.Context) {
 	}
 	m.mu.Unlock()
 	m.save()
+	if isPrivate(j.Addr) {
+		go m.probe(j.Addr) // the inviter may use another port than this host, then only this address finds it
+	}
 	log.Printf("joined network %s", r.Net)
 	m.changed("members")
 }

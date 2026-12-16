@@ -62,3 +62,5 @@ func (p *unixPty) Resize(c, r int) error {
 
 // Close hangs up: the shell and its jobs get SIGHUP, as when a terminal window closes.
 func (p *unixPty) Close() error { return p.f.Close() }
+
+const ptyReset = ""
