@@ -61,7 +61,14 @@ func TestPrivateNetwork(t *testing.T) {
 		t.Fatalf("join: %v %s", err, out)
 	}
 	waitFor(t, "the join request at home", 60*time.Second, func() bool { return strings.Contains(status(A), B.id+"  host") })
-	// not approved yet: no SSH
+	run(A, "", "ssh") // writes the list for plain ssh, still without the new computer
+	inList := func() bool {
+		b, _ := os.ReadFile(filepath.Join(A.home, "ssh", "config"))
+		return strings.Contains(string(b), "itest-away.goblin")
+	}
+	if inList() {
+		t.Fatal("a computer that is not approved is in the ssh list")
+	}
 	if out, err := run(A, "y\n4821\n", "approve", B.id); err != nil {
 		t.Fatalf("approve: %v %s", err, out)
 	}
@@ -69,6 +76,7 @@ func TestPrivateNetwork(t *testing.T) {
 		return strings.Contains(status(B), "itest-home       online") && strings.Contains(status(A), "(over the private network)")
 	})
 
+	waitFor(t, "the new computer in the ssh list", 5*time.Second, inList)
 	for _, p := range [][2]*host{{A, B}, {B, A}} {
 		to := p[1].name
 		out, err := run(p[0], "", "ssh", to, "echo hello from $GOBLIN_HOME")
@@ -108,6 +116,7 @@ func TestPrivateNetwork(t *testing.T) {
 		t.Fatalf("remove: %v %s", err, out)
 	}
 	waitFor(t, "removed from Headscale", 60*time.Second, func() bool { return strings.Contains(A.out.String(), ": removed ") })
+	waitFor(t, "removed from the ssh list", 5*time.Second, func() bool { return !inList() })
 	if out, err := run(A, "", "ssh", B.name, "echo no"); err == nil {
 		t.Fatalf("ssh after removal: %s", out)
 	}

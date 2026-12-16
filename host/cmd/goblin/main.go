@@ -191,6 +191,8 @@ func cmdRun(home string) error {
 	m := mesh.New(cfg, home, id, lg)
 	srv := server.New(cfg, home, id, lg, m, term.NewBackend(cfg))
 	log.Printf("goblin %s: host %q (%s), network %s, port %d", core.Version, cfg.Name, id.ID, lg.NetID(), cfg.Port)
+	srv.OnMembers = func() { refreshSSH(home, id, lg) }
+	srv.OnMembers()
 	srv.StartPrivate(ctx) // before the mesh starts: it changes how hosts are reached
 	go m.Run(ctx)
 	go srv.ControlLoop(ctx)

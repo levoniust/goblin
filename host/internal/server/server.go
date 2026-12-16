@@ -53,7 +53,9 @@ type Server struct {
 	sshLog   *log.Logger
 	keyMu    sync.Mutex
 	sweepNow chan struct{}
-	keyAt    map[string]time.Time
+	// OnMembers, if set, is called after the member list changed.
+	OnMembers func()
+	keyAt     map[string]time.Time
 }
 
 type ctxKey int
@@ -83,6 +85,9 @@ func (s *Server) onMeshChange(what string) {
 	s.ev.broadcast(map[string]any{"type": "network", "what": what})
 	if what == "members" {
 		s.ev.dropRemoved()
+		if s.OnMembers != nil {
+			s.OnMembers()
+		}
 		select {
 		case s.sweepNow <- struct{}{}:
 		default:

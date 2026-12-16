@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -87,6 +89,20 @@ func hostAlias(m core.Member, all []core.Member) string {
 		}
 	}
 	return n + ".goblin"
+}
+
+var sshMu sync.Mutex
+
+// refreshSSH keeps plain ssh's list of computers right when one joins or leaves, once `goblin ssh` has been used here.
+func refreshSSH(home string, id *core.Identity, lg *core.Log) {
+	sshMu.Lock()
+	defer sshMu.Unlock()
+	if _, err := os.Stat(filepath.Join(sshDir(home), "config")); err != nil {
+		return
+	}
+	if _, err := writeSSH(home, id, lg); err != nil {
+		log.Printf("ssh list: %v", err)
+	}
 }
 
 // writeSSH makes the key, known-hosts and config files ssh needs. The host keys come from the signed member list, so
