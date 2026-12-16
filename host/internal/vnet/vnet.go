@@ -16,6 +16,7 @@ import (
 	"github.com/levoniust/goblin/host/internal/core"
 	"tailscale.com/envknob"
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/net/netns"
 	"tailscale.com/tsnet"
 )
 
@@ -46,7 +47,8 @@ func IPOf(addr string) string {
 // State is remembered between runs (private-net.json).
 type State struct {
 	URL  string `json:"url"`
-	Home string `json:"home"` // host id of the home computer (it hands out sign-in keys and may open SSH here)
+	Key  string `json:"key,omitempty"` // an invite's sign-in key, kept until the first connection worked
+	Home string `json:"home"`          // host id of the home computer (it hands out sign-in keys and may open SSH here)
 }
 
 // Net is this host's private-network node.
@@ -68,14 +70,22 @@ type Net struct {
 	ip     string
 	phase  string
 	kick   chan struct{}
-	invite string // sign-in key from an invite, used for the first start
+	fresh  bool // an invite just came in
+	detail *log.Logger
 }
 
 func New(home, name string, port int) *Net {
 	// Goblin's network is private: no client logs to Tailscale's log service
 	envknob.SetNoLogsNoSupport()
+	// Use the computer's normal routes. The library would tie its connections to the Wi-Fi or cable directly, to keep a
+	// VPN out of its own tunnel; Goblin makes no tunnel interface, and a normal Tailscale with an exit node (or another
+	// VPN) blocks connections that go around it (seen on a Windows laptop, 2026-12-16).
+	netns.SetEnabled(false)
 	n := &Net{home: home, name: name, port: port, phase: "off", kick: make(chan struct{}, 1)}
 	core.ReadJSON(n.statePath(), &n.st)
+	if f, err := core.OpenLogFile(home, "private-net.log"); err == nil {
+		n.detail = log.New(f, "", log.LstdFlags)
+	}
 	return n
 }
 
@@ -101,8 +111,8 @@ func (n *Net) SetHome(id string) {
 // UseInvite signs in with an invite's key (a new computer away from home).
 func (n *Net) UseInvite(url, key, home string) {
 	n.mu.Lock()
-	n.st = State{URL: url, Home: home}
-	n.invite = key
+	n.st = State{URL: url, Key: key, Home: home}
+	n.fresh = true
 	st := n.st
 	n.mu.Unlock()
 	core.WriteJSON(n.statePath(), st)
@@ -160,25 +170,28 @@ func (n *Net) Dial(ctx context.Context, addr string) (net.Conn, error) {
 func (n *Net) Run(ctx context.Context) {
 	defer n.stop()
 	var lastKey, loginSince time.Time
+	wait := time.Duration(0)
 	t := time.NewTicker(3 * time.Second)
 	defer t.Stop()
 	for {
 		n.mu.Lock()
-		srv, st, inv := n.srv, n.st, n.invite
+		srv, st, fresh := n.srv, n.st, n.fresh
+		n.fresh = false
 		n.mu.Unlock()
 		switch {
-		case inv != "":
-			n.mu.Lock()
-			n.invite = ""
-			n.mu.Unlock()
-			n.start(st.URL, inv)
+		case fresh || srv == nil && st.Key != "":
+			n.start(st.URL, st.Key)
 			loginSince = time.Time{}
 		case srv == nil && st.URL != "" && signedIn(n.dir()):
 			n.start(st.URL, "")
 		case srv == nil:
-			if time.Since(lastKey) > 20*time.Second {
+			if time.Since(lastKey) > wait {
 				lastKey = time.Now()
-				n.fetchAndStart(ctx)
+				if n.fetchAndStart(ctx) { // nobody to ask yet: look again soon (a host that was just approved)
+					wait = 20 * time.Second
+				} else {
+					wait = 3 * time.Second
+				}
 			}
 		default:
 			s := n.status(ctx, srv)
@@ -212,16 +225,17 @@ func signedIn(dir string) bool {
 	return err == nil
 }
 
-func (n *Net) fetchAndStart(ctx context.Context) {
+// fetchAndStart reports whether there was someone to ask for a key.
+func (n *Net) fetchAndStart(ctx context.Context) bool {
 	c, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	u, key, err := n.GetKey(c)
 	if err != nil {
 		n.setPhase("waiting for a sign-in key: " + err.Error())
-		return
+		return true
 	}
 	if u == "" {
-		return // nobody in this network runs a private network
+		return false // nobody in this network runs a private network
 	}
 	n.mu.Lock()
 	changed := n.st.URL != u
@@ -234,6 +248,7 @@ func (n *Net) fetchAndStart(ctx context.Context) {
 		core.WriteJSON(n.statePath(), st)
 	}
 	n.start(u, key)
+	return true
 }
 
 func (n *Net) stop() {
@@ -250,7 +265,12 @@ func (n *Net) start(url, key string) {
 	n.stop()
 	n.setPhase("connecting")
 	os.MkdirAll(n.dir(), 0o700)
-	quiet := func(string, ...any) {}
+	// the library's own messages go to private-net.log, for when a connection does not come up
+	quiet := func(f string, a ...any) {
+		if l := n.detail; l != nil && !strings.HasPrefix(f, "[v") {
+			l.Printf(f, a...)
+		}
+	}
 	s := &tsnet.Server{Dir: n.dir(), Hostname: Slug(n.name), ControlURL: url, AuthKey: key, Logf: quiet, UserLogf: quiet}
 	if err := s.Start(); err != nil {
 		n.setPhase("not available: " + err.Error())
@@ -291,7 +311,15 @@ func (n *Net) status(ctx context.Context, s *tsnet.Server) *ipnstate.Status {
 	}
 	n.mu.Lock()
 	n.ip = ip
+	used := ip != "" && n.st.Key != ""
+	if used {
+		n.st.Key = ""
+	}
+	save := n.st
 	n.mu.Unlock()
+	if used {
+		core.WriteJSON(n.statePath(), save)
+	}
 	if ip == "" {
 		n.setPhase("connecting")
 		return st

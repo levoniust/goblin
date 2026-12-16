@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -70,6 +71,7 @@ type Peer struct {
 	Active  string
 	Near    string // heard on this LAN just now: tried first, so hosts in one house don't go the long way
 	Priv    string // private-network address (private.go)
+	nearTry time.Time
 	LastOK  time.Time
 	LastTry time.Time
 	Hello   Hello
@@ -286,7 +288,17 @@ func (m *Mesh) helloPeer(ctx context.Context, pid string) {
 	}
 	p.LastTry = time.Now()
 	// the private network comes before the list of old addresses: a laptop on the road has many dead ones
-	addrs := dedupe(append([]string{p.Near, p.Active, p.Priv}, p.Addrs...))
+	first := []string{p.Near, p.Active}
+	if isPrivate(p.Active) {
+		first = []string{p.Near}
+		if time.Since(p.nearTry) > time.Minute { // now and then: is there a direct way again?
+			p.nearTry = time.Now()
+			first = append(first, nearAddrs(p.Addrs, localNets())...)
+		}
+	} else {
+		first = append(first, nearAddrs(p.Addrs, localNets())...)
+	}
+	addrs := dedupe(append(append(first, p.Priv), p.Addrs...))
 	p.Near = ""
 	m.mu.Unlock()
 	mine := m.myHello()
@@ -302,6 +314,9 @@ func (m *Mesh) helloPeer(ctx context.Context, pid string) {
 			m.mu.Lock()
 			if err != nil {
 				p.Err = err.Error()
+			}
+			if a == p.Priv && err != nil && strings.Contains(err.Error(), "pin mismatch") {
+				p.Priv = "" // another host has that address: look again
 			}
 			m.mu.Unlock()
 			continue
@@ -330,8 +345,7 @@ func (m *Mesh) gotHello(ctx context.Context, h Hello, via string) {
 	}
 	p.Hello = h
 	if isPrivate(h.Priv) {
-		p.Priv = h.Priv
-		m.privSeen[vnet.IPOf(h.Priv)] = h.ID
+		m.setPrivLocked(p, h.Priv)
 	}
 	p.Addrs = dedupe(append(append([]string{}, h.Addrs...), p.Addrs...))
 	if len(p.Addrs) > 24 {
@@ -531,7 +545,7 @@ func (m *Mesh) Status() View {
 		} else if p := m.peers[mem.ID]; p != nil {
 			h.Addrs = dedupe(append([]string{p.Active}, p.Addrs...))
 			if isPrivate(p.Active) { // the app can't open these; it goes through a relay
-				h.Addrs, h.Private = dedupe(p.Addrs), true
+				h.Addrs, h.Private = dedupe(p.Addrs), h.Online || time.Since(p.LastOK) < m.failover()
 			}
 			h.Online = time.Since(p.LastOK) < m.failover()
 			if !p.LastOK.IsZero() {

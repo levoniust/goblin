@@ -141,7 +141,7 @@ func (m *Mesh) heard(addr, id, netID string) {
 		m.mu.Lock()
 		p := m.peers[id]
 		if p != nil && isPrivate(addr) {
-			p.Priv = addr
+			m.setPrivLocked(p, addr)
 			stale := time.Since(p.LastOK) > m.beat()
 			m.mu.Unlock()
 			if stale {
@@ -185,7 +185,11 @@ func (m *Mesh) addCandidate(addr string) {
 	}
 	m.mu.Lock()
 	last, seen := m.cands[addr]
-	if seen && time.Since(last) < 2*time.Minute {
+	again := 2 * time.Minute
+	if isPrivate(addr) {
+		again = 15 * time.Second // few addresses, all of them Goblin hosts
+	}
+	if seen && time.Since(last) < again {
 		m.mu.Unlock()
 		return
 	}
@@ -228,7 +232,8 @@ func (m *Mesh) probe(addr string) {
 		return
 	}
 	m.mu.Lock()
-	chosen := m.joining != nil && m.joining.Net != "" && m.joining.Net != w.Net // an invite names its network
+	// an invite says whom to ask: stay with it. Otherwise a request only ever moves within the network it asked.
+	chosen := m.joining != nil && (isPrivate(m.joining.Addr) || m.joining.Net != "" && m.joining.Net != w.Net)
 	m.mu.Unlock()
 	if m.freshLone() && !w.Fresh && !chosen {
 		m.StartJoin(addr, w.Pin, w.Net)
@@ -327,8 +332,8 @@ func (m *Mesh) joinStep(ctx context.Context) {
 		for _, p := range m.peers {
 			p.Addrs = dedupe(append(p.Addrs, j.Addr))
 		}
-	} else if p := m.peers[m.privHome()]; p != nil {
-		p.Priv = j.Addr
+	} else {
+		m.cands = map[string]time.Time{} // ask everyone on the private network again who they are: they are peers now
 	}
 	m.mu.Unlock()
 	m.save()

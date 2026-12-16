@@ -122,11 +122,51 @@ func (m *Mesh) NetKey(ctx context.Context) (url, key string, err error) {
 	return r.URL, r.Key, nil
 }
 
-func (m *Mesh) privHome() string {
-	if m.priv == nil {
-		return ""
+// setPrivLocked: a private address belongs to one host only.
+func (m *Mesh) setPrivLocked(p *Peer, addr string) {
+	for _, o := range m.peers {
+		if o != p && o.Priv == addr {
+			o.Priv = ""
+		}
 	}
-	return m.priv.State().Home
+	p.Priv = addr
+	m.privSeen[vnet.IPOf(addr)] = p.ID
+}
+
+// nearAddrs: the addresses in a network this computer is in right now (tried before the private network).
+func nearAddrs(addrs []string, nets []*net.IPNet) []string {
+	var out []string
+	for _, a := range addrs {
+		h, _, _ := net.SplitHostPort(a)
+		if ip := net.ParseIP(h); ip != nil {
+			for _, n := range nets {
+				if n.Contains(ip) {
+					out = append(out, a)
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
+func localNets() []*net.IPNet {
+	var out []*net.IPNet
+	ifs, _ := net.Interfaces()
+	for _, i := range ifs {
+		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 || skipIface(i.Name) {
+			continue
+		}
+		as, _ := i.Addrs()
+		for _, a := range as {
+			if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil {
+				if ones, _ := n.Mask.Size(); ones >= 16 && ones < 32 {
+					out = append(out, n)
+				}
+			}
+		}
+	}
+	return out
 }
 
 func isPrivate(addr string) bool { return strings.Contains(addr, vnet.Suffix) }
