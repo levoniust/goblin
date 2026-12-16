@@ -20,7 +20,7 @@ import (
 	"github.com/levoniust/goblin/host/internal/core"
 )
 
-// A local OpenAI-compatible gateway to every model on the Goblin network (Tim 2026-11-18: the orchestrator uses any
+// A local OpenAI-compatible gateway to every model on the Goblin network (2026-11-18: the orchestrator uses any
 // model on the network, nothing hard-coded). Model ids are "<Host>:<model>"; requests go through that computer's
 // Goblin (/api/llm), relayed when needed, streamed back.
 

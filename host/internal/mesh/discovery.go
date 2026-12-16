@@ -16,6 +16,9 @@ import (
 // LocalAddrs: this host's reachable addresses ("ip:port"): every up, non-loopback IPv4 (LAN, Tailscale, hotspot)
 // except container/VM bridges, plus the configured extras.
 func LocalAddrs(cfg *core.Config) []string {
+	if cfg.TestPrivateOnly {
+		return nil
+	}
 	var out []string
 	ifs, _ := net.Interfaces()
 	for _, i := range ifs {
@@ -61,6 +64,9 @@ type beaconMsg struct {
 }
 
 func (m *Mesh) beacon(ctx context.Context) {
+	if m.cfg.TestPrivateOnly {
+		return
+	}
 	lc := net.ListenConfig{Control: reuseControl}
 	pc, err := lc.ListenPacket(ctx, "udp4", ":"+strconv.Itoa(m.cfg.BeaconPort))
 	if err != nil {
@@ -134,7 +140,22 @@ func (m *Mesh) heard(addr, id, netID string) {
 	if netID == m.Log.NetID() {
 		m.mu.Lock()
 		p := m.peers[id]
+		if p != nil && isPrivate(addr) {
+			p.Priv = addr
+			stale := time.Since(p.LastOK) > m.beat()
+			m.mu.Unlock()
+			if stale {
+				select {
+				case m.kick <- id:
+				default:
+				}
+			}
+			return
+		}
 		if p != nil {
+			if isPrivate(p.Active) {
+				p.Near = addr // back on the same LAN: the next hello goes direct
+			}
 			known := false
 			for _, a := range p.Addrs {
 				known = known || a == addr
@@ -206,7 +227,10 @@ func (m *Mesh) probe(addr string) {
 		m.heard(addr, w.ID, w.Net)
 		return
 	}
-	if m.freshLone() && !w.Fresh {
+	m.mu.Lock()
+	chosen := m.joining != nil && m.joining.Net != "" && m.joining.Net != w.Net // an invite names its network
+	m.mu.Unlock()
+	if m.freshLone() && !w.Fresh && !chosen {
 		m.StartJoin(addr, w.Pin, w.Net)
 	}
 }
@@ -299,8 +323,12 @@ func (m *Mesh) joinStep(ctx context.Context) {
 	m.mu.Unlock()
 	m.syncPeers()
 	m.mu.Lock()
-	for _, p := range m.peers {
-		p.Addrs = dedupe(append(p.Addrs, j.Addr))
+	if !isPrivate(j.Addr) { // a private address belongs to one host; the private network tells which
+		for _, p := range m.peers {
+			p.Addrs = dedupe(append(p.Addrs, j.Addr))
+		}
+	} else if p := m.peers[m.privHome()]; p != nil {
+		p.Priv = j.Addr
 	}
 	m.mu.Unlock()
 	m.save()

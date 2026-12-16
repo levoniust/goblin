@@ -15,6 +15,7 @@ type Live struct {
 	Roots      []string
 	PreferHub  bool
 	NeverHub   bool
+	SSH        bool
 }
 
 // Live returns the current snapshot of the reloadable settings.
@@ -28,7 +29,7 @@ func (c *Config) Live() *Live {
 
 func (c *Config) snapshot() *Live {
 	return &Live{Launchers: slices.Clone(c.Launchers), Links: maps.Clone(c.Links), Models: slices.Clone(c.Models), AutoPrefer: slices.Clone(c.AutoPrefer), Roots: slices.Clone(c.Roots),
-		PreferHub: c.PreferHub, NeverHub: c.NeverHub}
+		PreferHub: c.PreferHub, NeverHub: c.NeverHub, SSH: c.SSH != "off"}
 }
 
 // Apply takes the reloadable settings from a newly loaded config. It returns what changed and which changed
@@ -54,6 +55,9 @@ func (c *Config) Apply(n *Config) (changed, needRestart []string) {
 	if old.PreferHub != nl.PreferHub || old.NeverHub != nl.NeverHub {
 		changed = append(changed, "hub preference")
 	}
+	if old.SSH != nl.SSH {
+		changed = append(changed, "ssh")
+	}
 	c.live.Store(nl)
 	for _, f := range []struct {
 		name string
@@ -62,7 +66,7 @@ func (c *Config) Apply(n *Config) (changed, needRestart []string) {
 		{"name", c.Name, n.Name}, {"port", c.Port, n.Port}, {"beacon_port", c.BeaconPort, n.BeaconPort},
 		{"keeper_port", c.KeeperPort, n.KeeperPort}, {"ui_port", c.UIPort, n.UIPort}, {"tmux_session", c.TmuxSession, n.TmuxSession},
 		{"failover_seconds", c.FailoverSeconds, n.FailoverSeconds}, {"heartbeat_seconds", c.HeartbeatSecs, n.HeartbeatSecs},
-		{"net_test_url", c.NetTestURL, n.NetTestURL}, {"tailscale", c.Tailscale, n.Tailscale},
+		{"net_test_url", c.NetTestURL, n.NetTestURL}, {"tailscale", c.Tailscale, n.Tailscale}, {"private_network", c.PrivateNetwork, n.PrivateNetwork},
 		{"addrs", c.Addrs, n.Addrs}, {"seeds", c.Seeds, n.Seeds},
 	} {
 		if yamlValue(f.a) != yamlValue(f.b) {

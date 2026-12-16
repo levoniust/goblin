@@ -79,6 +79,7 @@ func (s *Server) ServeUI(ctx context.Context) {
 	mx.HandleFunc("POST /ui/api/member", u.auth(u.member))
 	mx.HandleFunc("POST /ui/api/accepting", u.auth(u.s.postAccepting))
 	mx.HandleFunc("POST /ui/api/pair", u.auth(u.pair))
+	mx.HandleFunc("GET /ui/api/ssh", u.auth(u.s.uiSSH))
 	mx.HandleFunc("POST /hook", u.hook)
 	ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(u.port))
 	if err != nil {

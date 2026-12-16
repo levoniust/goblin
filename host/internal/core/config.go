@@ -100,9 +100,12 @@ type Config struct {
 	NeverHub        bool       `json:"never_hub" yaml:"never_hub"`
 	PreferHub       bool       `json:"prefer_hub" yaml:"prefer_hub"` // wins ties (results within 20%)
 	NetTestURL      string     `json:"net_test_url" yaml:"net_test_url"`
-	Tailscale       bool       `json:"tailscale" yaml:"tailscale"`                           // plugin: learn peer addresses from `tailscale status`
-	ChatPriority    string     `json:"chat_priority" yaml:"chat_priority"`                   // normal | below_normal (default) | idle
-	TestNoDial      []string   `json:"test_no_dial,omitempty" yaml:"test_no_dial,omitempty"` // tests only: never connect to these host ids (a broken link)
+	Tailscale       bool       `json:"tailscale" yaml:"tailscale"`                                     // plugin: learn peer addresses from `tailscale status`
+	ChatPriority    string     `json:"chat_priority" yaml:"chat_priority"`                             // normal | below_normal (default) | idle
+	TestNoDial      []string   `json:"test_no_dial,omitempty" yaml:"test_no_dial,omitempty"`           // tests only: never connect to these host ids (a broken link)
+	TestPrivateOnly bool       `json:"test_private_only,omitempty" yaml:"test_private_only,omitempty"` // tests only: reachable over the private network alone
+	PrivateNetwork  string     `json:"private_network,omitempty" yaml:"private_network,omitempty"`     // home computer: the Headscale address; elsewhere "" = join the home computer's, "off" = never
+	SSH             string     `json:"ssh,omitempty" yaml:"ssh,omitempty"`                             // on (default) | off: SSH from the network's other computers
 	KeeperPort      int        `json:"keeper_port" yaml:"keeper_port"`
 	UIPort          int        `json:"ui_port" yaml:"ui_port"` // the local page (127.0.0.1 only)
 	Launchers       []Launcher `json:"launchers" yaml:"launchers"`

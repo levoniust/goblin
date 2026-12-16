@@ -60,7 +60,7 @@ func TestBoardPlanStepsPercent(t *testing.T) {
 		t.Fatal(c)
 	}
 	post(t, s, "@7", `{"op":"step","n":1,"state":"done"}`)
-	post(t, s, "%7", `{"op":"step","n":2,"state":"working","note":"on TimPCMR"}`)
+	post(t, s, "%7", `{"op":"step","n":2,"state":"working","note":"on GamingPC"}`)
 	b := board(t, s, "@7")
 	if b.Goal != "Fix the shadows" || b.Percent != 25 || b.Current != "Step 2 of 4: Fix it" || b.Name != "Orchestrator" {
 		t.Fatalf("%+v", b)

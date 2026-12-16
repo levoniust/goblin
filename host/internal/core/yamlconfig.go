@@ -132,6 +132,14 @@ func CheckConfig(b []byte) []string {
 	if c.NetTestURL != "" && !isWebURL(c.NetTestURL) {
 		add(lineOf("net_test_url", -1), "net_test_url: must start with http:// or https://")
 	}
+	if c.PrivateNetwork != "" && c.PrivateNetwork != "off" && !strings.HasPrefix(c.PrivateNetwork, "https://") {
+		add(lineOf("private_network", -1), "private_network: an https:// address, off, or empty")
+	}
+	switch c.SSH {
+	case "", "on", "off":
+	default:
+		add(lineOf("ssh", -1), "ssh: on or off")
+	}
 	for i, m := range c.Models {
 		if m.Name == "" || !isWebURL(m.URL) {
 			add(lineOf("models", -1), "models[%d]: needs a name and an http(s) url", i+1)
@@ -206,7 +214,7 @@ func nodeLine(root *yaml.Node, key string, idx int) int {
 var configTmpl = template.Must(template.New("cfg").Funcs(template.FuncMap{"y": yamlValue, "list": yamlBlock}).Parse(
 	`# Goblin node settings. A person or an AI may edit this file.
 # Check it after editing: ` + "`goblin config check`" + ` (or the Settings page of ` + "`goblin ui`" + `).
-# Saved changes to launchers, links, roots, auto_prefer, prefer_hub and never_hub apply within a few seconds.
+# Saved changes to launchers, links, roots, auto_prefer, prefer_hub, never_hub and ssh apply within a few seconds.
 # Everything else (marked "restart" where it matters most) takes effect when Goblin restarts.
 # Every setting has a default: delete a line to go back to it.
 
@@ -224,6 +232,12 @@ heartbeat_seconds: {{y .HeartbeatSecs}}
 net_test_url: {{y .NetTestURL}}
 # Learn the other computers' addresses from Tailscale (needs the tailscale command).
 tailscale: {{y .Tailscale}}
+# Private network: the computers reach each other on any network, through your own Headscale server (docs/PRIVATE-NETWORK.md).
+# On the home computer: the server's address, e.g. https://headscale.example.com (its API key goes in headscale.key next
+# to this file). On every other computer leave it empty: it joins by itself once approved. off = never join. (restart)
+private_network: {{y .PrivateNetwork}}
+# SSH between this network's computers, through the home computer (goblin ssh NAME). off = nobody can SSH in here.
+ssh: {{if eq .SSH "off"}}"off"{{else}}"on"{{end}}
 # How chats share the computer with you: below_normal (default: AI work gives way when you need the CPU or disk),
 # idle (only runs on spare time), normal. New chats get it; running chats when Goblin restarts.
 chat_priority: {{y .ChatPriority}}

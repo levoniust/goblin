@@ -30,7 +30,10 @@ const usage = `goblin %s: agents on many computers, one client.
   goblin init [-name N] [-port P]   set up this host (asks for a Goblin PIN)
   goblin run                        run the host (the service does this)
   goblin pair                       pairing link + QR for a new phone or desktop app (needs the PIN)
-  goblin join HOST:PORT             ask another host's network to let this host in (approve on your phone)
+  goblin join HOST:PORT | INVITE    ask another host's network to let this host in (approve on your phone)
+  goblin invite                     (home computer) a one-time link so a new computer can join from any network (PIN)
+  goblin ssh NAME [COMMAND]         SSH to another computer of this network (through the home computer)
+  goblin ssh --setup                make plain ssh, scp and sftp work too: NAME.goblin
   goblin approve ID                 approve a waiting host or client from here (needs the PIN)
   goblin remove ID                  cut a host or client off the network for good (needs the PIN)
   goblin status                     network, hub and waiting requests as this host sees them
@@ -74,6 +77,12 @@ func main() {
 	case "test":
 		err = server.WriteControl(home, server.ControlOp{Op: "test"})
 		fmt.Println("asked for a hub test")
+	case "invite":
+		err = cmdInvite(home)
+	case "ssh":
+		err = cmdSSH(home, args)
+	case "ssh-proxy":
+		err = cmdSSHProxy(home, args)
 	case "pin":
 		err = cmdPin(home)
 	case "config":
@@ -182,6 +191,7 @@ func cmdRun(home string) error {
 	m := mesh.New(cfg, home, id, lg)
 	srv := server.New(cfg, home, id, lg, m, term.NewBackend(cfg))
 	log.Printf("goblin %s: host %q (%s), network %s, port %d", core.Version, cfg.Name, id.ID, lg.NetID(), cfg.Port)
+	srv.StartPrivate(ctx) // before the mesh starts: it changes how hosts are reached
 	go m.Run(ctx)
 	go srv.ControlLoop(ctx)
 	go watchConfig(ctx, home, cfg, srv.SettingsChanged)
@@ -294,7 +304,7 @@ func cmdPair(home string) error {
 
 func cmdJoin(home string, args []string) error {
 	if len(args) != 1 {
-		return fmt.Errorf("usage: goblin join HOST:PORT")
+		return fmt.Errorf("usage: goblin join HOST:PORT (or the link from `goblin invite`)")
 	}
 	_, id, lg, err := setup(home)
 	if err != nil {
@@ -302,6 +312,9 @@ func cmdJoin(home string, args []string) error {
 	}
 	if len(lg.Members()) > 1 {
 		return fmt.Errorf("this host is already in a network with other members; remove it there first")
+	}
+	if strings.HasPrefix(args[0], invitePrefix) {
+		return joinInvite(home, args[0], id)
 	}
 	addr := args[0]
 	if !strings.Contains(addr, ":") {
@@ -321,6 +334,12 @@ type statusFile struct {
 	Name    string    `json:"name"`
 	ID      string    `json:"id"`
 	Port    int       `json:"port"`
+	Private struct {
+		Phase string `json:"phase"`
+		Addr  string `json:"addr"`
+		Home  string `json:"home"`
+		URL   string `json:"url"`
+	} `json:"private"`
 }
 
 func readStatus(home string) (statusFile, error) {
@@ -355,7 +374,17 @@ func cmdStatus(home string) error {
 		if h.Self {
 			flags += " (this host)"
 		}
+		if h.Private {
+			flags += " (over the private network)"
+		}
 		fmt.Printf("  %s  %-16s %-7s %s%s\n", h.ID, h.Name, state, strings.Join(h.Addrs, " "), flags)
+	}
+	if p := st.Private; p.Phase != "" && p.Phase != "off" {
+		fmt.Printf("\nPrivate network: %s", p.Phase)
+		if p.Home != "" {
+			fmt.Printf("  (home computer: %s)", nameOf(n, p.Home))
+		}
+		fmt.Println()
 	}
 	fmt.Println("\nClients:")
 	for _, c := range n.Clients {

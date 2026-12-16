@@ -23,6 +23,8 @@ import (
 type pinnedClients struct {
 	mu sync.Mutex
 	m  map[string]*http.Client
+	// dial also opens private-network addresses (private.go); nil = normal connections only
+	dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 func (p *pinnedClients) get(pin string) *http.Client {
@@ -48,9 +50,13 @@ func (p *pinnedClients) get(pin string) *http.Client {
 			return nil
 		}
 	}
+	dial := (&net.Dialer{Timeout: 4 * time.Second, KeepAlive: 20 * time.Second}).DialContext
+	if p.dial != nil {
+		dial = p.dial
+	}
 	tr := &http.Transport{
 		TLSClientConfig:     tc,
-		DialContext:         (&net.Dialer{Timeout: 4 * time.Second, KeepAlive: 20 * time.Second}).DialContext,
+		DialContext:         dial,
 		TLSHandshakeTimeout: 5 * time.Second,
 		MaxIdleConnsPerHost: 4,
 		IdleConnTimeout:     60 * time.Second,

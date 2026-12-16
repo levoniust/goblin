@@ -289,6 +289,23 @@ func (l *Log) Removed(id string) bool {
 	return l.removed[id]
 }
 
+// RemovedPrefix reports whether an id starting with p was cut off (and no current member starts with it).
+func (l *Log) RemovedPrefix(p string) bool {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	for id := range l.members {
+		if strings.HasPrefix(id, p) {
+			return false
+		}
+	}
+	for id := range l.removed {
+		if strings.HasPrefix(id, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // All returns a copy of every event (for syncing).
 func (l *Log) All() []Event {
 	l.mu.RLock()

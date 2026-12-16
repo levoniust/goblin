@@ -21,6 +21,17 @@ type ControlOp struct {
 	Op     string       `json:"op"` // join | events | test | canceljoin
 	Addr   string       `json:"addr,omitempty"`
 	Events []core.Event `json:"events,omitempty"`
+	Invite *Invite      `json:"invite,omitempty"`
+}
+
+// Invite lets a new computer join from any network: sign in to the private network first, then ask to join Goblin.
+type Invite struct {
+	URL  string `json:"u"` // Headscale
+	Key  string `json:"k"` // one-use sign-in key
+	Addr string `json:"a"` // the home computer on the private network
+	Home string `json:"h"` // its host id
+	Pin  string `json:"p"` // its certificate
+	Net  string `json:"n"` // the Goblin network
 }
 
 func ControlDir(home string) string { return filepath.Join(home, "control") }
@@ -68,7 +79,7 @@ func (s *Server) ControlLoop(ctx context.Context) {
 		}
 		st := s.mesh.Status()
 		core.WriteJSON(StatusPath(s.home), map[string]any{"updated": time.Now().UnixMilli(), "network": st, "name": s.cfg.Name,
-			"id": s.id.ID, "port": s.cfg.Port})
+			"id": s.id.ID, "port": s.cfg.Port, "private": s.Private()})
 		ents, _ := os.ReadDir(ControlDir(s.home))
 		for _, e := range ents {
 			if !strings.HasSuffix(e.Name(), ".json") {
@@ -81,6 +92,11 @@ func (s *Server) ControlLoop(ctx context.Context) {
 			switch op.Op {
 			case "join":
 				s.mesh.StartJoin(op.Addr, "", "")
+			case "invite":
+				if in := op.Invite; in != nil && s.net != nil {
+					s.net.UseInvite(in.URL, in.Key, in.Home)
+					s.mesh.StartJoin(in.Addr, in.Pin, in.Net)
+				}
 			case "canceljoin":
 				s.mesh.CancelJoin()
 			case "events":

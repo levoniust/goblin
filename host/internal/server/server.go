@@ -24,6 +24,7 @@ import (
 	"github.com/levoniust/goblin/host/internal/core"
 	"github.com/levoniust/goblin/host/internal/mesh"
 	"github.com/levoniust/goblin/host/internal/term"
+	"github.com/levoniust/goblin/host/internal/vnet"
 )
 
 type Server struct {
@@ -46,6 +47,13 @@ type Server struct {
 	load     loadState
 	boards   *boardStore
 	health   *healthStore
+
+	net      *vnet.Net   // private network (private.go); nil = off
+	admin    *vnet.Admin // home computer only
+	sshLog   *log.Logger
+	keyMu    sync.Mutex
+	sweepNow chan struct{}
+	keyAt    map[string]time.Time
 }
 
 type ctxKey int
@@ -53,7 +61,7 @@ type ctxKey int
 const memberKey ctxKey = 1
 
 func New(cfg *core.Config, home string, id *core.Identity, lg *core.Log, m *mesh.Mesh, tb term.Backend) *Server {
-	s := &Server{cfg: cfg, home: home, id: id, log: lg, verify: core.NewVerifier(id.ID, lg), mesh: m, term: tb, mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, home: home, id: id, log: lg, verify: core.NewVerifier(id.ID, lg), mesh: m, term: tb, mux: http.NewServeMux(), keyAt: map[string]time.Time{}, sweepNow: make(chan struct{}, 1)}
 	s.ev = newEvents(s)
 	s.meta = loadMeta(filepath.Join(home, "sessions.json"))
 	s.alerts = newAlertStore(home)
@@ -75,6 +83,10 @@ func (s *Server) onMeshChange(what string) {
 	s.ev.broadcast(map[string]any{"type": "network", "what": what})
 	if what == "members" {
 		s.ev.dropRemoved()
+		select {
+		case s.sweepNow <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -131,6 +143,8 @@ func (s *Server) routes() {
 	mx.HandleFunc("/api/link/{name}/{rest...}", c(s.linkProxy))
 	mx.HandleFunc("/relay/{host}/{rest...}", s.relay)
 
+	mx.HandleFunc("POST /mesh/netkey", s.netKey)
+	mx.HandleFunc("GET /mesh/ssh", s.meshSSH)
 	s.mesh.Mount(mx, func(r *http.Request) (core.Member, error) { return s.verify.Check(r, core.URIWithoutAuth(r)) })
 }
 
@@ -163,17 +177,22 @@ func caller(r *http.Request) core.Member {
 // Handler is the full HTTP handler (TLS is added by Serve).
 func (s *Server) Handler() http.Handler { return s.mux }
 
-// Serve runs HTTPS on the configured port until ctx ends.
-func (s *Server) Serve(ctx context.Context) error {
-	s.prepareSessions()
-	go s.runBoardNudges(ctx.Done())
-	srv := &http.Server{
+// httpServer: the same API on the normal port and on the private network.
+func (s *Server) httpServer() *http.Server {
+	return &http.Server{
 		Addr:              ":" + strconv.Itoa(s.cfg.Port),
 		Handler:           s.mux,
 		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{s.id.Cert}, MinVersion: tls.VersionTLS12},
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          log.New(io.Discard, "", 0), // TLS probes from scanners are noise
 	}
+}
+
+// Serve runs HTTPS on the configured port until ctx ends.
+func (s *Server) Serve(ctx context.Context) error {
+	s.prepareSessions()
+	go s.runBoardNudges(ctx.Done())
+	srv := s.httpServer()
 	go func() {
 		<-ctx.Done()
 		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)

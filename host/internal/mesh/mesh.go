@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/levoniust/goblin/host/internal/core"
+	"github.com/levoniust/goblin/host/internal/vnet"
 )
 
 // ClientSeen: when this host last heard from a client, and whether it has a live events socket here.
@@ -58,6 +59,8 @@ type Hello struct {
 	TestReq  int64                 `json:"test_req,omitempty"` // a hub test was asked for at this time (ms)
 	Reach    []string              `json:"reach,omitempty"`    // hosts this one hears from directly now (0.2+)
 	Out      []string              `json:"out,omitempty"`      // hosts this one can open connections to now (0.2.1+, relay routing)
+	Priv     string                `json:"priv,omitempty"`     // its address on the private network (0.9+)
+	NetHome  bool                  `json:"net_home,omitempty"` // it hands out the private network's keys (0.9+)
 }
 
 // Peer is another host of this network.
@@ -65,6 +68,8 @@ type Peer struct {
 	ID      string
 	Addrs   []string // "ip:port"
 	Active  string
+	Near    string // heard on this LAN just now: tried first, so hosts in one house don't go the long way
+	Priv    string // private-network address (private.go)
 	LastOK  time.Time
 	LastTry time.Time
 	Hello   Hello
@@ -81,6 +86,7 @@ type joinState struct {
 type savedState struct {
 	Epoch int64               `json:"epoch"`
 	Peers map[string][]string `json:"peers"`
+	Priv  map[string]string   `json:"priv,omitempty"`
 	Join  *joinState          `json:"join,omitempty"`
 }
 
@@ -114,6 +120,10 @@ type Mesh struct {
 	kick        chan string          // peer id to say hello to now
 	cands       map[string]time.Time // addresses of hosts not known yet -> last probe
 
+	priv     *vnet.Net // nil = no private network
+	isHome   bool
+	privSeen map[string]string // private IP -> host id that used it, also after that host is removed
+
 	// ClientTester asks a client with a live events socket on this host to measure the given hosts (ms each).
 	ClientTester func(ctx context.Context, clientID string, hosts []HostAddr) (map[string]float64, error)
 	// OnChange is told about "hub", "members", "pending", "peers".
@@ -124,7 +134,7 @@ type Mesh struct {
 func New(cfg *core.Config, home string, id *core.Identity, lg *core.Log) *Mesh {
 	m := &Mesh{cfg: cfg, home: home, id: id, Log: lg, boot: time.Now().UnixMilli(), peers: map[string]*Peer{},
 		clientsSeen: map[string]ClientSeen{}, pending: map[string]Pending{}, started: time.Now(), kick: make(chan string, 64),
-		cands: map[string]time.Time{}}
+		cands: map[string]time.Time{}, privSeen: map[string]string{}}
 	var s savedState
 	core.ReadJSON(m.statePath(), &s)
 	m.epoch = s.Epoch
@@ -133,6 +143,11 @@ func New(cfg *core.Config, home string, id *core.Identity, lg *core.Log) *Mesh {
 	for pid, addrs := range s.Peers {
 		if p, ok := m.peers[pid]; ok {
 			p.Addrs = dedupe(append(p.Addrs, addrs...))
+		}
+	}
+	for pid, a := range s.Priv {
+		if p, ok := m.peers[pid]; ok && isPrivate(a) {
+			p.Priv = a
 		}
 	}
 	for _, a := range cfg.Seeds {
@@ -145,9 +160,12 @@ func (m *Mesh) statePath() string { return filepath.Join(m.home, "mesh.json") }
 
 func (m *Mesh) save() {
 	m.mu.Lock()
-	s := savedState{Epoch: m.epoch, Peers: map[string][]string{}, Join: m.joining}
+	s := savedState{Epoch: m.epoch, Peers: map[string][]string{}, Priv: map[string]string{}, Join: m.joining}
 	for id, p := range m.peers {
 		s.Peers[id] = p.Addrs
+		if p.Priv != "" {
+			s.Priv[id] = p.Priv
+		}
 	}
 	m.mu.Unlock()
 	core.WriteJSON(m.statePath(), s)
@@ -250,7 +268,8 @@ func (m *Mesh) myHello() Hello {
 	}
 	return Hello{ID: m.id.ID, Name: m.cfg.Name, Net: m.Log.NetID(), Boot: m.boot, Hub: m.hub, Epoch: m.epoch, HubBy: m.hubBy, HubAt: m.hubAt,
 		LogHash: m.Log.Hash(), Addrs: LocalAddrs(m.cfg), NeverHub: m.cfg.Live().NeverHub, Prefer: m.cfg.Live().PreferHub, Clients: cs,
-		Pending: pend, OS: runtime.GOOS, Version: core.Version, TestReq: m.testReq, Reach: reach, Out: out}
+		Pending: pend, OS: runtime.GOOS, Version: core.Version, TestReq: m.testReq, Reach: reach, Out: out,
+		Priv: m.privateAddr(), NetHome: m.isHome}
 }
 
 // helloPeer says hello to one peer, trying its known addresses (the one that worked last first).
@@ -266,7 +285,9 @@ func (m *Mesh) helloPeer(ctx context.Context, pid string) {
 		return
 	}
 	p.LastTry = time.Now()
-	addrs := dedupe(append([]string{p.Active}, p.Addrs...))
+	// the private network comes before the list of old addresses: a laptop on the road has many dead ones
+	addrs := dedupe(append([]string{p.Near, p.Active, p.Priv}, p.Addrs...))
+	p.Near = ""
 	m.mu.Unlock()
 	mine := m.myHello()
 	for _, a := range addrs {
@@ -308,6 +329,10 @@ func (m *Mesh) gotHello(ctx context.Context, h Hello, via string) {
 		p.Active = via
 	}
 	p.Hello = h
+	if isPrivate(h.Priv) {
+		p.Priv = h.Priv
+		m.privSeen[vnet.IPOf(h.Priv)] = h.ID
+	}
 	p.Addrs = dedupe(append(append([]string{}, h.Addrs...), p.Addrs...))
 	if len(p.Addrs) > 24 {
 		p.Addrs = p.Addrs[:24]
@@ -465,7 +490,8 @@ type HostView struct {
 	OS       string   `json:"os"`
 	Version  string   `json:"version"`
 	Hub      bool     `json:"hub"`
-	Via      string   `json:"via,omitempty"` // not reachable from here, but this online host hears from it (e.g. the hub)
+	Private  bool     `json:"private,omitempty"` // reached over the private network right now
+	Via      string   `json:"via,omitempty"`     // not reachable from here, but this online host hears from it (e.g. the hub)
 }
 
 type ClientView struct {
@@ -504,6 +530,9 @@ func (m *Mesh) Status() View {
 			h.Addrs, h.NeverHub, h.Prefer, h.OS, h.Version = LocalAddrs(m.cfg), m.cfg.Live().NeverHub, m.cfg.Live().PreferHub, runtime.GOOS, core.Version
 		} else if p := m.peers[mem.ID]; p != nil {
 			h.Addrs = dedupe(append([]string{p.Active}, p.Addrs...))
+			if isPrivate(p.Active) { // the app can't open these; it goes through a relay
+				h.Addrs, h.Private = dedupe(p.Addrs), true
+			}
 			h.Online = time.Since(p.LastOK) < m.failover()
 			if !p.LastOK.IsZero() {
 				h.LastOK = p.LastOK.UnixMilli()
