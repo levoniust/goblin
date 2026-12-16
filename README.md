@@ -48,7 +48,7 @@ talks to Goblin only through the documented client API, so either can be upgrade
 goblin init [-name N]       set up this computer and choose the Goblin PIN
 goblin pair                 pairing link + QR for Switchboard (needs the PIN)
 goblin join HOST:8200       ask another computer's network to let this one in
-goblin invite               one-time link to join from any network (private network, needs the PIN)
+goblin invite               one line that installs Goblin on a new computer and joins it, from any network (needs the PIN)
 goblin approve ID           approve a waiting computer or device (needs the PIN)
 goblin remove ID            remove a computer or device for good (needs the PIN)
 goblin ssh NAME [COMMAND]   SSH to another computer of the network (needs the private network)
@@ -63,6 +63,8 @@ goblin hidden [--low] -- P  run a program with no window (Windows tasks)
 one, type into it and read its screen. It is the first step towards agents handing work to each other.
 
 ## Install
+- Any computer, once your home computer is set up for it: "Add a computer" in Switchboard gives one line to type
+  (`docs/PRIVATE-NETWORK.md`).
 - Linux: `deploy/linux/install.sh` (builds with Go, or pass a binary).
 - Windows: `deploy/windows/build.sh amd64|arm64 OUT` builds `goblin.exe` and `goblinw.exe`; put both next to
   `deploy/windows/install.ps1` and run it in PowerShell.

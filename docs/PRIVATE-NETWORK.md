@@ -21,13 +21,37 @@ Renew the key before it expires: computers that are already in keep working, new
 ## Computers
 
 - **Already in your Goblin network, or joined at home:** connects by itself, within about half a minute.
-- **First join away from home:** run `goblin invite` on the home computer and the printed `goblin join goblin://invite/...`
-  on the new one, then approve it as usual. An invite works once, for 24 hours. Send it like a password.
+- **A new computer, anywhere:** "Add a computer" in Switchboard (or `goblin invite` on the home computer) gives one line to type
+  on it. See below.
+- **Goblin is already installed there:** the `goblin join goblin://invite/...` line from `goblin invite`. It works once, for
+  24 hours. Send it like a password.
 - Each computer gets its own Headscale user, named after it. `goblin remove` also deletes that user.
 - Users on the Headscale server that Goblin did not make are never touched. Don't name your own `invite-...` or
   `something-` plus the first eight characters of a Goblin host id.
 
 At home the computers still talk directly; the private network is used when that fails.
+
+## Adding a computer with one typed line
+
+    Windows:  irm https://goblin.example.com/k7qm-2xpd | iex
+    Linux:    curl -fsSL https://goblin.example.com/k7qm-2xpd | sh
+
+The line downloads Goblin, installs it, asks to join and shows a check code; you approve the computer in Switchboard. A code
+works for one computer, for an hour. Windows x64 and ARM, Linux x86-64 and ARM64 (with systemd).
+
+Set up once, on the home computer:
+
+1. Build the packages and put them in Goblin's data folder: `deploy/packages.sh OUT`, then copy `OUT/*` to `installers/`.
+   Do this again after every Goblin update.
+2. Point a public https address at port 8210 of this computer with your reverse proxy (plain http inside).
+3. Set `add_computer: https://goblin.example.com` (and `add_port` for another port) and restart Goblin.
+
+Without a valid code the page gives nothing. With one it gives the setup script and the program; the key to the private
+network is given once, at the very end, and uses the code up. Wrong codes are limited to 30 a minute. Nothing else of Goblin
+is reachable through it.
+
+On Windows the setup asks for administrator permission once; use an account that is an administrator itself. Windows may
+also ask whether `goblinw` may use the network: click Allow.
 
 ## SSH
 
