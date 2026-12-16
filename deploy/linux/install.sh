@@ -4,6 +4,7 @@
 # Chats live on Goblin's own tmux server (`tmux -L goblin-goblin attach -t goblin` to look from a terminal).
 # Run `goblin init` once afterwards to choose your Goblin PIN, then `goblin pair` for your phone.
 set -euo pipefail
+USER=${USER:-$(id -un)}
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 bin="${1:-}"
 if [[ -z "$bin" ]]; then

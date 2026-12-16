@@ -120,6 +120,7 @@ func (s *Server) routes() {
 		s.mesh.Dismiss(r.PathValue("id"))
 		writeJSON(w, map[string]any{"ok": true})
 	}))
+	mx.HandleFunc("POST /api/computers/invite", c(s.postAdd))
 	mx.HandleFunc("GET /api/launchers", c(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.withHealth(s.cfg.Live().Launchers)) }))
 	mx.HandleFunc("GET /api/sessions", c(s.listSessions))
 	mx.HandleFunc("POST /api/sessions", c(s.createSession))
@@ -211,6 +212,14 @@ func (s *Server) Serve(ctx context.Context) error {
 	return err
 }
 
+func (s *Server) features() []string {
+	f := append(append([]string{}, core.Features...), "goblin1")
+	if s.CanAdd() {
+		f = append(f, "add_computer")
+	}
+	return f
+}
+
 func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 	kinds := []string{}
 	for _, l := range s.cfg.Live().Launchers {
@@ -224,7 +233,7 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		"name": s.cfg.Name, "version": core.Version, "node_id": s.id.ID, "host_id": s.id.ID, "net": s.log.NetID(),
 		"os": runtime.GOOS, "proto": 2, "goblin": 1, "product": "goblin", "api": core.API,
 		// "goblin1" is the name the first app builds look for; keep it
-		"features": append(append([]string{}, core.Features...), "goblin1"),
+		"features": s.features(),
 		"kinds":    kinds, "power": power(), "launchers": s.withHealth(s.cfg.Live().Launchers), "roots": s.cfg.Live().Roots, "vigil": s.cfg.Live().Links["vigil"] != "",
 		"links": links,
 	})

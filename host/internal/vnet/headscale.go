@@ -175,13 +175,13 @@ func (a *Admin) HostKey(ctx context.Context, name, id string) (string, error) {
 
 const invitePrefix = "invite-"
 
-// InviteKey makes a one-use key (24 hours) for a computer Goblin does not know yet.
-func (a *Admin) InviteKey(ctx context.Context) (string, error) {
+// InviteKey makes a one-use key for a computer Goblin does not know yet.
+func (a *Admin) InviteKey(ctx context.Context, life time.Duration) (string, error) {
 	u, err := a.createUser(ctx, fmt.Sprintf("%s%x", invitePrefix, time.Now().UnixNano()), "invited computer")
 	if err != nil {
 		return "", err
 	}
-	return a.oneUseKey(ctx, u, 24*time.Hour)
+	return a.oneUseKey(ctx, u, life)
 }
 
 // Sweep keeps Headscale in step with Goblin's member list: removed hosts lose their user and node, an invited

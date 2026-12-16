@@ -49,12 +49,20 @@ func cmdInvite(home string) error {
 	if err := checkPIN(home); err != nil {
 		return err
 	}
-	k, err := a.InviteKey(context.Background())
+	if cfg.AddComputer != "" {
+		l, err := server.NewAddCode(home, cfg.AddComputer)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("On the new computer, type one line. It downloads Goblin, installs it and asks to join. Works once, for an hour.\n\n")
+		fmt.Printf("Windows (PowerShell):  %s\nLinux:                 %s\n\nThen approve the computer in Switchboard.\n\n", l.Windows, l.Linux)
+	}
+	k, err := a.InviteKey(context.Background(), 24*time.Hour)
 	if err != nil {
 		return err
 	}
 	b, _ := json.Marshal(server.Invite{URL: a.URL, Key: k, Addr: st.Private.Addr, Home: id.ID, Pin: id.Pin, Net: lg.NetID()})
-	fmt.Println("On the new computer (Goblin installed and running), type this. It works once, for 24 hours. Treat it like a password:")
+	fmt.Println("If Goblin is already installed and running there, this works too (once, for 24 hours; treat it like a password):")
 	fmt.Println()
 	fmt.Println("goblin join " + invitePrefix + base64.RawURLEncoding.EncodeToString(b))
 	fmt.Println()
@@ -62,13 +70,57 @@ func cmdInvite(home string) error {
 	return nil
 }
 
+// joinSetup: the last step of the one-line setup. It trades the address for the invite (which uses the code up), and
+// stays until the computer is in the network.
+func joinSetup(home, u string, id *core.Identity) error {
+	var err error
+	for i := 0; i < 30; i++ { // Goblin was started a moment ago
+		if _, err = readStatus(home); err == nil {
+			break
+		}
+		time.Sleep(2 * time.Second)
+	}
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	in, err := server.FetchInvite(ctx, u)
+	if err != nil {
+		return err
+	}
+	if err := server.WriteControl(home, server.ControlOp{Op: "invite", Invite: in}); err != nil {
+		return err
+	}
+	fmt.Printf("\nNow approve this computer in Switchboard. Its check code: %s\n\n", mesh.CheckCode(id.Pub))
+	for end, connected := time.Now().Add(time.Hour), false; time.Now().Before(end); time.Sleep(2 * time.Second) {
+		st, err := readStatus(home)
+		if err != nil {
+			continue
+		}
+		if !connected && strings.HasPrefix(st.Private.Phase, "connected") {
+			connected = true
+			fmt.Println("Connected. Waiting for your approval...")
+		}
+		if len(st.Network.Hosts) > 1 {
+			fmt.Printf("Done: %s is in your Goblin network.\n", st.Name)
+			return nil
+		}
+	}
+	fmt.Println("Not approved yet. It keeps asking for a day; you can close this window and approve it later.")
+	return nil
+}
+
 func joinInvite(home, link string, id *core.Identity) error {
 	b, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(link, invitePrefix))
-	var in server.Invite
-	if err != nil || json.Unmarshal(b, &in) != nil || !strings.HasPrefix(in.URL, "https://") || in.Key == "" || in.Net == "" || vnet.IPOf(in.Addr) == "" {
+	if err != nil {
 		return errors.New("that invite link is damaged: copy it again")
 	}
-	if err := server.WriteControl(home, server.ControlOp{Op: "invite", Invite: &in}); err != nil {
+	in, err := server.ParseInvite(b)
+	if err != nil {
+		return err
+	}
+	if err := server.WriteControl(home, server.ControlOp{Op: "invite", Invite: in}); err != nil {
 		return err
 	}
 	fmt.Printf("connecting to the private network, then asking to join. Approve it on your phone; check code %s.\n", mesh.CheckCode(id.Pub))

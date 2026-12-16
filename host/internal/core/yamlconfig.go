@@ -106,7 +106,7 @@ func CheckConfig(b []byte) []string {
 	for _, p := range []struct {
 		key string
 		v   int
-	}{{"port", c.Port}, {"beacon_port", c.BeaconPort}, {"keeper_port", c.KeeperPort}, {"ui_port", c.UIPort}} {
+	}{{"port", c.Port}, {"beacon_port", c.BeaconPort}, {"keeper_port", c.KeeperPort}, {"ui_port", c.UIPort}, {"add_port", c.AddPort}} {
 		if p.v < 0 || p.v > 65535 {
 			add(lineOf(p.key, -1), "%s: must be a port number (1-65535)", p.key)
 		}
@@ -134,6 +134,9 @@ func CheckConfig(b []byte) []string {
 	}
 	if c.PrivateNetwork != "" && c.PrivateNetwork != "off" && !strings.HasPrefix(c.PrivateNetwork, "https://") {
 		add(lineOf("private_network", -1), "private_network: an https:// address, off, or empty")
+	}
+	if c.AddComputer != "" && !strings.HasPrefix(c.AddComputer, "https://") {
+		add(lineOf("add_computer", -1), "add_computer: an https:// address, or empty")
 	}
 	switch c.SSH {
 	case "", "on", "off":
@@ -236,6 +239,10 @@ tailscale: {{y .Tailscale}}
 # On the home computer: the server's address, e.g. https://headscale.example.com (its API key goes in headscale.key next
 # to this file). On every other computer leave it empty: it joins by itself once approved. off = never join. (restart)
 private_network: {{y .PrivateNetwork}}
+# Home computer only: the public address of the setup page for new computers, e.g. https://goblin.example.com, and the port
+# it listens on here (plain http: a reverse proxy in front does https). Empty = off. (restart)
+add_computer: {{y .AddComputer}}
+add_port: {{y .AddPort}}
 # SSH between this network's computers, through the home computer (goblin ssh NAME). off = nobody can SSH in here.
 ssh: {{if eq .SSH "off"}}"off"{{else}}"on"{{end}}
 # How chats share the computer with you: below_normal (default: AI work gives way when you need the CPU or disk),

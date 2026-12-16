@@ -31,7 +31,7 @@ const usage = `goblin %s: agents on many computers, one client.
   goblin run                        run the host (the service does this)
   goblin pair                       pairing link + QR for a new phone or desktop app (needs the PIN)
   goblin join HOST:PORT | INVITE    ask another host's network to let this host in (approve on your phone)
-  goblin invite                     (home computer) a one-time link so a new computer can join from any network (PIN)
+  goblin invite                     (home computer) one line to type on a new computer, or a link, to join from any network (PIN)
   goblin ssh NAME [COMMAND]         SSH to another computer of this network (through the home computer)
   goblin ssh --setup                make plain ssh, scp and sftp work too: NAME.goblin
   goblin approve ID                 approve a waiting host or client from here (needs the PIN)
@@ -198,6 +198,7 @@ func cmdRun(home string) error {
 	go srv.ControlLoop(ctx)
 	go watchConfig(ctx, home, cfg, srv.SettingsChanged)
 	go srv.ServeUI(ctx)
+	go srv.StartAddPage(ctx)
 	go srv.LowerAllChats()
 	return srv.Serve(ctx)
 }
@@ -313,7 +314,14 @@ func cmdJoin(home string, args []string) error {
 		return err
 	}
 	if len(lg.Members()) > 1 {
+		if strings.HasPrefix(args[0], "https://") {
+			fmt.Println("This computer is already in a Goblin network, so nothing to join. Its Goblin is up to date now; the code is still unused.")
+			return nil
+		}
 		return fmt.Errorf("this host is already in a network with other members; remove it there first")
+	}
+	if strings.HasPrefix(args[0], "https://") {
+		return joinSetup(home, args[0], id)
 	}
 	if strings.HasPrefix(args[0], invitePrefix) {
 		return joinInvite(home, args[0], id)

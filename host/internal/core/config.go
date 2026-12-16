@@ -105,6 +105,8 @@ type Config struct {
 	TestNoDial      []string   `json:"test_no_dial,omitempty" yaml:"test_no_dial,omitempty"`           // tests only: never connect to these host ids (a broken link)
 	TestPrivateOnly bool       `json:"test_private_only,omitempty" yaml:"test_private_only,omitempty"` // tests only: reachable over the private network alone
 	PrivateNetwork  string     `json:"private_network,omitempty" yaml:"private_network,omitempty"`     // home computer: the Headscale address; elsewhere "" = join the home computer's, "off" = never
+	AddComputer     string     `json:"add_computer,omitempty" yaml:"add_computer,omitempty"`           // home computer: public https address of the setup page for new computers ("" = off)
+	AddPort         int        `json:"add_port" yaml:"add_port"`                                       // the port that page listens on (plain http, behind a reverse proxy)
 	SSH             string     `json:"ssh,omitempty" yaml:"ssh,omitempty"`                             // on (default) | off: SSH from the network's other computers
 	KeeperPort      int        `json:"keeper_port" yaml:"keeper_port"`
 	UIPort          int        `json:"ui_port" yaml:"ui_port"` // the local page (127.0.0.1 only)
@@ -183,6 +185,9 @@ func (c *Config) fill() {
 	}
 	if c.KeeperPort == 0 {
 		c.KeeperPort = 8201
+	}
+	if c.AddPort == 0 {
+		c.AddPort = 8210
 	}
 	if c.UIPort == 0 {
 		c.UIPort = 8202
