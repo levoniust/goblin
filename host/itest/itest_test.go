@@ -260,6 +260,24 @@ func TestNetwork(t *testing.T) {
 		t.Fatalf("info contract: %+v", info)
 	}
 
+	// the model ranking: there as soon as a test program saves the file, no restart; only for paired clients
+	if slices.Contains(info.Features, "ranking") {
+		t.Fatal("ranking feature without a file")
+	}
+	os.WriteFile(filepath.Join(A.home, "ranking.json"), []byte(`{"v":1,"models":[{"model":"x","rating":1303}]}`), 0o600)
+	var rank struct {
+		Models []struct{ Rating int } `json:"models"`
+	}
+	if err := phone.do(A.id, A.addr(), A.pin, "GET", "/api/ranking", nil, &rank); err != nil || len(rank.Models) != 1 || rank.Models[0].Rating != 1303 {
+		t.Fatalf("ranking: %v %+v", err, rank)
+	}
+	if phone.do(A.id, A.addr(), A.pin, "GET", "/api/info", nil, &info); !slices.Contains(info.Features, "ranking") {
+		t.Fatalf("ranking feature missing: %v", info.Features)
+	}
+	if r, err := pinned(A.pin).Get("https://" + A.addr() + "/api/ranking"); err != nil || r.StatusCode < 400 {
+		t.Fatalf("ranking for a stranger: %v %v", r, err)
+	}
+
 	// 2. beta and gamma start fresh, find alpha on the LAN and ask to join; the phone approves both
 	B.start(t)
 	C.start(t)
