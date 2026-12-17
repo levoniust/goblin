@@ -62,6 +62,7 @@ type nodeLoad struct {
 
 type modelServer struct {
 	Name      string
+	URL       string // as seen from its own computer
 	Kind      string
 	Up        bool
 	AliasOf   string `json:"alias_of"` // another address of a server already listed (0.7.0)
