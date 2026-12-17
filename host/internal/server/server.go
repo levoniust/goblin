@@ -136,6 +136,7 @@ func (s *Server) routes() {
 	mx.HandleFunc("POST /api/upload", c(s.upload))
 	mx.HandleFunc("GET /api/file", c(s.file))
 	mx.HandleFunc("GET /api/models", c(s.listModels))
+	mx.HandleFunc("GET /api/ranking", c(s.getRanking))
 	mx.HandleFunc("GET /api/load", c(s.getLoad))
 	mx.HandleFunc("POST /api/load/accepting", c(s.postAccepting))
 	mx.HandleFunc("GET /api/boards", c(s.listBoards))
@@ -216,6 +217,9 @@ func (s *Server) features() []string {
 	f := append(append([]string{}, core.Features...), "goblin1")
 	if s.CanAdd() {
 		f = append(f, "add_computer")
+	}
+	if s.hasRanking() {
+		f = append(f, "ranking")
 	}
 	return f
 }
