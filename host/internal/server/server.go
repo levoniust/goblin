@@ -137,6 +137,8 @@ func (s *Server) routes() {
 	mx.HandleFunc("GET /api/file", c(s.file))
 	mx.HandleFunc("GET /api/models", c(s.listModels))
 	mx.HandleFunc("GET /api/ranking", c(s.getRanking))
+	mx.HandleFunc("GET /api/ranking/tests", c(s.getTests))
+	mx.HandleFunc("POST /api/ranking/tests", c(s.postTests))
 	mx.HandleFunc("GET /api/load", c(s.getLoad))
 	mx.HandleFunc("POST /api/load/accepting", c(s.postAccepting))
 	mx.HandleFunc("GET /api/boards", c(s.listBoards))
@@ -199,6 +201,7 @@ func (s *Server) httpServer() *http.Server {
 func (s *Server) Serve(ctx context.Context) error {
 	s.prepareSessions()
 	go s.runBoardNudges(ctx.Done())
+	go s.watchTests(ctx)
 	srv := s.httpServer()
 	go func() {
 		<-ctx.Done()
@@ -220,6 +223,9 @@ func (s *Server) features() []string {
 	}
 	if s.hasRanking() {
 		f = append(f, "ranking")
+	}
+	if s.hasTests() {
+		f = append(f, "model_tests")
 	}
 	return f
 }

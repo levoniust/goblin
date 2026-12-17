@@ -21,6 +21,7 @@
 //	goblin-agent ask [HOST/]MODEL "question" [--system TEXT]
 //	                                             ask any model on the network directly (no chat): finds the
 //	                                             computer that has it (loaded first) and prints the answer
+//	goblin-agent bridge HOST SERVER MODEL PORT   ONE model of one computer on 127.0.0.1:PORT, never another one (model tests)
 //	goblin-agent gateway [PORT]                  an OpenAI-compatible endpoint on 127.0.0.1:PORT (default 8209) for every
 //	                                             model on the network, ids "Host:model"
 //	goblin-agent orchestrate DIR [HARNESS ARGS]  the orchestrator launcher: gateway + DIR/opencode.json listing
@@ -455,6 +456,11 @@ func main() {
 			fmt.Sscan(a[1], &port)
 		}
 		gateway(port)
+	case "bridge":
+		need(5)
+		port := 0
+		fmt.Sscan(a[4], &port)
+		bridge(a[1], a[2], a[3], port)
 	case "orchestrate":
 		need(2)
 		orchestrate(a[1], a[2:])

@@ -27,6 +27,11 @@ type NodeLoad struct {
 	Battery   int          `json:"battery"` // percent, -1 = none
 	GPUs      []GPULoad    `json:"gpus"`
 	Servers   []ServerLoad `json:"servers"`
+	// 0.12.0, for the model tests: free memory (a model server that runs out of it stops its requests), and whether a
+	// program fills the screen (a game, a film; Windows only, nil = this computer cannot tell)
+	RAMFree    int   `json:"ram_free,omitempty"` // MiB
+	RAMTotal   int   `json:"ram_total,omitempty"`
+	FullScreen *bool `json:"full_screen,omitempty"`
 }
 
 type GPULoad struct {
@@ -145,7 +150,8 @@ func slotsBusy(ctx context.Context, base string) (busy, total int, ok bool) {
 
 func (s *Server) nodeLoad(ctx context.Context) NodeLoad {
 	ac, bat := core.Power()
-	nl := NodeLoad{Accepting: s.accepting(), AC: ac, Battery: bat, Servers: []ServerLoad{}}
+	nl := NodeLoad{Accepting: s.accepting(), AC: ac, Battery: bat, Servers: []ServerLoad{}, FullScreen: core.FullScreen()}
+	nl.RAMFree, nl.RAMTotal = core.Memory()
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() { defer wg.Done(); nl.GPUs = s.gpuLoad(ctx) }()

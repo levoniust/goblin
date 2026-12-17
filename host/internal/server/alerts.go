@@ -190,10 +190,14 @@ func (a *alertStore) apply(e HookEvent, w term.Window, host string) (*Alert, boo
 // notice: an alert that belongs to no chat (0.5.0: "Claude hit its usage limit", "Claude works again"). It is
 // closed at once (nothing to answer); clients show and notify it like a finished chat.
 func (a *alertStore) notice(title, body, name, host string) *Alert {
+	return a.noticeKind("claude", title, body, name, host)
+}
+
+func (a *alertStore) noticeKind(kind, title, body, name, host string) *Alert {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.next++
-	al := &Alert{ID: a.next, TS: float64(time.Now().UnixMilli()) / 1000, Name: name, Kind: "claude", Type: "done",
+	al := &Alert{ID: a.next, TS: float64(time.Now().UnixMilli()) / 1000, Name: name, Kind: kind, Type: "done",
 		Title: clip(title, 120), Body: clip(body, 900), State: "closed", Options: []AlertOption{}, Host: host}
 	a.list = append(a.list, al)
 	if len(a.list) > a.keep {

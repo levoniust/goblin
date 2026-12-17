@@ -55,6 +55,9 @@ type nodeLoad struct {
 		Busy  int    `json:"busy"`
 		Slots int    `json:"slots"`
 	} `json:"servers"`
+	RAMFree    int   `json:"ram_free,omitempty"`
+	RAMTotal   int   `json:"ram_total,omitempty"`
+	FullScreen *bool `json:"full_screen,omitempty"`
 }
 
 type modelServer struct {
