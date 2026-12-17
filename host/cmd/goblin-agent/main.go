@@ -418,6 +418,10 @@ func main() {
 			die("%s: missing arguments", a[0])
 		}
 	}
+	if a[0] == "ask-cloud" {
+		askCloud(a, waitFor)
+		return
+	}
 	if boardCmd(a, options, waitFor) {
 		return
 	}
@@ -564,13 +568,22 @@ func main() {
 			a = []string{"new", next[0].Host, next[0].Kind, a[2]}
 		}
 		h := findHost(a[1])
-		if !anywhere && !keep && strings.TrimSpace(why) == "" && os.Getenv("GOBLIN_KIND") == "orchestrator" {
+		var ls []core.Launcher
+		if err := call(h, "GET", "/api/launchers", nil, &ls); err != nil {
+			die("%v", err)
+		}
+		cloudStop(h, ls, a[2]) // first: before a file is sent or another computer is suggested
+		cloud := false         // allowed by the user: the place is part of what was allowed
+		for _, l := range ls {
+			cloud = cloud || l.Kind == a[2] && isCloud(l)
+		}
+		if !anywhere && !keep && !cloud && strings.TrimSpace(why) == "" && os.Getenv("GOBLIN_KIND") == "orchestrator" {
 			if msg := byName(h.Name, gather(network())); msg != "" {
 				fmt.Fprintln(os.Stderr, msg)
 				quit(8)
 			}
 		}
-		if why != "" && !anywhere && !keep && len(a) > 4 && os.Getenv("GOBLIN_KIND") == "orchestrator" {
+		if why != "" && !anywhere && !keep && !cloud && len(a) > 4 && os.Getenv("GOBLIN_KIND") == "orchestrator" {
 			if msg := canTravel(h.Name, a[3], a[4], gather(network())); msg != "" {
 				fmt.Fprintln(os.Stderr, msg)
 				quit(8)
@@ -590,27 +603,12 @@ func main() {
 				prompt += sendAll(h, sendFiles, folder)
 			}
 		}
-		var ls []core.Launcher
-		if err := call(h, "GET", "/api/launchers", nil, &ls); err != nil {
-			die("%v", err)
-		}
 		for _, l := range ls {
 			// 0.5.0: a Claude account that can't work right now (limit, login, payment): pick another, exit 5
 			if l.Kind == a[2] && !force && !l.Health.OK(time.Now()) {
 				fmt.Fprintf(os.Stderr, "goblin-agent: %s on %s is unavailable: Claude %s (%s). Use another Claude account, else a local model (--force starts it anyway)\n",
 					a[2], h.Name, l.Health.Summary(time.Local), l.Health.Detail)
 				quit(5)
-			}
-		}
-		if localOnly {
-			ok := false
-			for _, l := range ls {
-				if l.Kind == a[2] && l.IsLocal() {
-					ok = true
-				}
-			}
-			if !ok {
-				die("%s on %s is not a local-model launcher (local only)", a[2], h.Name)
 			}
 		}
 		if !force { // 0.7.0: its model must be there, with a free place
@@ -659,6 +657,7 @@ func main() {
 		need(4)
 		// text first, Enter a moment later: TUIs (Claude Code) take long text as a paste and swallow an Enter sent with it
 		h, p := findHost(a[1]), "/api/sessions/"+url.PathEscape(a[2])+"/keys"
+		cloudStopChat(h, a[2])
 		if err := call(h, "POST", p, map[string]any{"text": strings.Join(a[3:], " ")}, nil); err != nil {
 			die("%v", err)
 		}
@@ -669,6 +668,7 @@ func main() {
 		reportHelper(h, a[2], "", "working")
 	case "keys":
 		need(4)
+		cloudStopChat(findHost(a[1]), a[2])
 		if err := call(findHost(a[1]), "POST", "/api/sessions/"+url.PathEscape(a[2])+"/keys", map[string]any{"keys": a[3:]}, nil); err != nil {
 			die("%v", err)
 		}
@@ -695,7 +695,7 @@ func main() {
 	}
 }
 
-const usage = `usage: goblin-agent pair [NAME] | hosts | list HOST | launchers HOST | new HOST KIND [NAME] [CWD] | new any NAME [--send F]... [--repo DIR] --prompt T | speeds [--force] | get HOST PATH LOCALFILE | type HOST CHAT TEXT | keys HOST CHAT KEY... | screen HOST CHAT [LINES] | stop HOST CHAT | nodes [--json] | models HOST | ask [HOST/]MODEL TEXT | ask [HOST/]MODEL|auto TEXT [--image F] [--audio F] | route [HOST/]MODEL [--json] | pause HOST | resume HOST | gateway [PORT] | orchestrate DIR | plan GOAL -- STEP... | step N STATE|DONE/ALL [NOTE] | update TEXT | ask-tim QUESTION [--option A]... [--wait S] | question ID | board | finish --done T [--not-done T] [--needs T] | review --task T [--diff F|-] [--tests F] [--not MODEL] [--model M]
+const usage = `usage: goblin-agent pair [NAME] | hosts | list HOST | launchers HOST | new HOST KIND [NAME] [CWD] | new any NAME [--send F]... [--repo DIR] --prompt T | speeds [--force] | get HOST PATH LOCALFILE | type HOST CHAT TEXT | keys HOST CHAT KEY... | screen HOST CHAT [LINES] | stop HOST CHAT | nodes [--json] | models HOST | ask [HOST/]MODEL TEXT | ask [HOST/]MODEL|auto TEXT [--image F] [--audio F] | route [HOST/]MODEL [--json] | pause HOST | resume HOST | gateway [PORT] | orchestrate DIR | plan GOAL -- STEP... | step N STATE|DONE/ALL [NOTE] | update TEXT | ask-tim QUESTION [--option A]... [--wait S] | ask-cloud HOST KIND WHY | question ID | board | finish --done T [--not-done T] [--needs T] | review --task T [--diff F|-] [--tests F] [--not MODEL] [--model M]
 
 `
 
@@ -891,9 +891,7 @@ func gather(nv netView) []nodeInfo {
 					n.Power.AC, n.Power.Battery = true, -1
 				}
 				for _, l := range info.Launchers {
-					if !localOnly || l.IsLocal() {
-						n.Launchers = append(n.Launchers, l)
-					}
+					n.Launchers = append(n.Launchers, l)
 				}
 				for _, f := range info.Features {
 					if f == "models" {
@@ -955,8 +953,10 @@ func printNodes(out []nodeInfo) {
 		}
 		for _, l := range n.Launchers {
 			loc := "cloud"
-			if l.IsLocal() {
+			if !isCloud(l) {
 				loc = "local"
+			} else if gated() {
+				loc = "cloud, only after your user's yes: goblin-agent ask-cloud " + n.Name + " " + l.Kind + " \"<why>\""
 			}
 			state := ""
 			if !l.Health.OK(time.Now()) {

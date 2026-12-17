@@ -40,7 +40,7 @@ func (n nodeInfo) places() []place {
 	var out []place
 	for _, r := range n.Room {
 		for _, l := range n.Launchers {
-			if l.Orchestrator || !l.IsLocal() || !strings.EqualFold(l.ModelID(), r.Model) || missing(l, n.Models) != "" {
+			if l.Orchestrator || isCloud(l) || !strings.EqualFold(l.ModelID(), r.Model) || missing(l, n.Models) != "" {
 				continue
 			}
 			p := place{Host: n.Name, Kind: l.Kind, Model: r.Model, Used: r.Used, Slots: max(r.Slots, 1), Home: n.Home}
