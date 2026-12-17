@@ -21,6 +21,7 @@
 //	goblin-agent ask [HOST/]MODEL "question" [--system TEXT]
 //	                                             ask any model on the network directly (no chat): finds the
 //	                                             computer that has it (loaded first) and prints the answer
+//	goblin-agent tests [pause|resume|again ID]   what the automatic model tests do, and their buttons
 //	goblin-agent bridge HOST SERVER MODEL PORT   ONE model of one computer on 127.0.0.1:PORT, never another one (model tests)
 //	goblin-agent gateway [PORT]                  an OpenAI-compatible endpoint on 127.0.0.1:PORT (default 8209) for every
 //	                                             model on the network, ids "Host:model"
@@ -456,6 +457,8 @@ func main() {
 			fmt.Sscan(a[1], &port)
 		}
 		gateway(port)
+	case "tests":
+		tests(a[1:])
 	case "bridge":
 		need(5)
 		port := 0
