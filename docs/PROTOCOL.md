@@ -32,7 +32,7 @@ upgraded on its own as long as both keep to it.
 ## Feature names and what they cover
 | feature | endpoints |
 |---|---|
-| `names` | 0.8.0: chats name themselves (terminal title of Claude Code, OpenCode and Kilo; else the first words of the first message). Only chats started without a name; the orchestrator and shells keep theirs. `POST /api/sessions/{sid}/rename` with a name fixes it, with `""` the chat names itself again |
+| `names` | 0.8.0: chats name themselves (terminal title of Claude Code, OpenCode and Kilo; else the first words of the first message). Only chats started without a name; the Overlord and shells keep theirs. `POST /api/sessions/{sid}/rename` with a name fixes it, with `""` the chat names itself again |
 | `add_computer` | 0.10.0, only on the home computer when it can: `POST /api/computers/invite` → `{code,url,windows,linux,expires}`: the one line to type on a new computer (expires in ms). 503 while the private network is not connected |
 | `sessions` | `GET /api/sessions` (list of chats: `id, index, name, pane, pid, cwd, command, activity, dead`, plus launcher info), `POST /api/sessions` `{kind, cwd, name}`, `POST /api/sessions/{sid}/rename`, `DELETE /api/sessions/{sid}` |
 | `keys` | `POST /api/sessions/{sid}/keys` `{keys:[…], text}` (tmux key names) |

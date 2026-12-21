@@ -23,7 +23,7 @@ type Meta struct {
 	Cwd     string `json:"cwd"`
 	Name    string `json:"name"`
 	Created int64  `json:"created"`
-	By      string `json:"by,omitempty"`     // the chat that started this one ("<host id>/<pane>"), e.g. the orchestrator
+	By      string `json:"by,omitempty"`     // the chat that started this one ("<host id>/<pane>"), e.g. the Overlord
 	Auto    bool   `json:"auto,omitempty"`   // Goblin named it (naming.go)
 	Named   bool   `json:"named,omitempty"`  // a person named it: never touch
 	First   string `json:"first,omitempty"`  // a name from its first message

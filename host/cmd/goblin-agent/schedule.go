@@ -17,7 +17,8 @@ import (
 	"time"
 )
 
-// Where the next agent goes (2026-12-13). The user's rule: the strongest model first, the fastest place among equals,
+// Where the next agent goes (2026-12-13). Since the Overlord (2026-12-21): where the task is expected to be done right soonest, see elo.go.
+// Without a model ranking: the strongest model first, the fastest place among equals,
 // then down to weaker ones, over every computer on the network. Nothing about models, computers or counts is written down
 // here: strength comes from the model's size (or the user's own list), speed is measured on each server with 1, 2, 4 ...
 // agents at once, and places come from the server. A new computer takes part as soon as it has been measured.
@@ -26,7 +27,7 @@ import (
 type place struct {
 	Host, Kind, Server, Model string
 	Used, Slots               int
-	Home                      bool              // the orchestrator's own computer
+	Home                      bool              // the Overlord's own computer
 	Sig                       map[string]string // what the server says about itself: another program behind the same name shows here
 }
 
@@ -171,6 +172,7 @@ type knowledge struct {
 	Speeds  map[string]speed   `json:"speeds"`
 	Limits  map[string]limit   `json:"limits"`
 	Quality map[string]quality `json:"quality"`
+	elo     eloView            // the model ranking for the task at hand (elo.go); not saved
 }
 
 func knowledgeFile() string { return filepath.Join(dir, "network.json") }
@@ -204,7 +206,7 @@ func changeKnowledge(f func(*knowledge)) {
 
 var held sync.Map // the lock files of this process
 
-// lock: one goblin-agent at a time (an orchestrator starts several agents at once, and each has to see the others).
+// lock: one goblin-agent at a time (an Overlord starts several agents at once, and each has to see the others).
 func lock(name string, wait time.Duration) func() {
 	p := filepath.Join(dir, name+".lock")
 	for end := time.Now().Add(wait); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
@@ -247,10 +249,12 @@ func modelOrder() []string {
 }
 
 // nextPlace: the index of the place the next agent gets, -1 = everything is full. The primary computer's last place goes
-// only when nothing else is left: the orchestrator itself and the house use that model too.
+// only when nothing else is left: the Overlord itself and the house use that model too. With a model ranking (elo.go) the
+// place that is expected to finish the task first wins; without one, or with the user's own order of models, the strongest.
 func nextPlace(ps []place, k knowledge, order []string, now time.Time) int {
 	best := -1
 	var top [4]float64
+	byElo, slow := k.elo.ok && len(order) == 0, slowest(ps, k)
 	for i, p := range ps {
 		slots := p.Slots
 		if l, ok := k.Limits[p.key()]; ok && now.UnixMilli() < l.Until {
@@ -260,6 +264,16 @@ func nextPlace(ps []place, k knowledge, order []string, now time.Time) int {
 			continue
 		}
 		v := [4]float64{1, strength(p.Model, order, k), k.Speeds[p.key()].each(p.Used + 1), 1}
+		if byElo {
+			each := v[2]
+			if each <= 0 {
+				each = slow
+			}
+			v[1], v[2] = 1, -k.elo.expected(p, each)
+			if k.elo.lastResort(p, ps) {
+				v[1], v[2] = 0, k.elo.chance(p) // among these the better one, however fast the other is
+			}
+		}
 		if p.Home {
 			v[3] = 0 // equally fast: the other computer, so the primary one stays free
 		}
@@ -288,11 +302,15 @@ func nextPlaces(ps []place, k knowledge, order []string, n int) []place {
 	return out
 }
 
-// whereNext: for people and for the orchestrator.
-func whereNext(ps []place, n int) string {
-	k := loadKnowledge()
+// whereNext: for people and for the Overlord.
+func whereNext(ps []place, level string, n int) string {
+	k := knowledgeFor(level)
 	s := ""
 	for i, p := range nextPlaces(ps, k, modelOrder(), n) {
+		if k.elo.ok && len(modelOrder()) == 0 {
+			s += fmt.Sprintf("  %d. %s, %s: %s\n", i+1, p.Host, p.Model, k.elo.explain(p, ps, k.Speeds[p.key()].each(p.Used)))
+			continue
+		}
 		sp := "speed not measured yet"
 		if v := k.Speeds[p.key()].each(p.Used); v > 0 {
 			sp = fmt.Sprintf("about %.0f tokens/s each with %d at work", v, p.Used)
@@ -438,7 +456,13 @@ func speedsCmd(all bool) {
 			fmt.Printf("test: %s on %s %d of %d right\n", p.Model, p.Host, q.Right, q.Asked)
 		}
 	}
-	fmt.Print("The next agents would go to:\n" + whereNext(ps, 16))
+	if level != "" || !knowledgeFor("").elo.ok {
+		fmt.Print("The next agents would go to:\n" + whereNext(ps, level, 16))
+		return
+	}
+	for _, l := range []string{"easy", "medium", "hard", "very-hard"} {
+		fmt.Printf("The next agents for %s tasks would go to:\n%s", l, whereNext(ps, l, 6))
+	}
 }
 
 // brokeDown: an agent was cut off there: for some hours not that many again.

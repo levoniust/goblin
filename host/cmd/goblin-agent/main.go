@@ -12,7 +12,7 @@
 //	goblin-agent new HOST KIND [NAME] [CWD] [--prompt TEXT]
 //	                                             start a chat, prints its id; --prompt is typed in once it is ready
 //	goblin-agent nodes [--json]                  every computer: online, power, launchers (model, local), loaded models,
-//	                                             busy chats: what the orchestrator plans with
+//	                                             busy chats: what the Overlord plans with
 //	goblin-agent wait HOST CHAT [SECONDS]        until the chat stops working (done, permission, question, ended);
 //	                                             prints the status and its last message (default 1800 s). A Claude
 //	                                             chat stopped by its account prints limited / login / billing / error
@@ -25,7 +25,7 @@
 //	goblin-agent bridge HOST SERVER MODEL PORT   ONE model of one computer on 127.0.0.1:PORT, never another one (model tests)
 //	goblin-agent gateway [PORT]                  an OpenAI-compatible endpoint on 127.0.0.1:PORT (default 8209) for every
 //	                                             model on the network, ids "Host:model"
-//	goblin-agent orchestrate DIR [HARNESS ARGS]  the orchestrator launcher: gateway + DIR/opencode.json listing
+//	goblin-agent overlord DIR [HARNESS ARGS]     the Overlord launcher (once `overlord`): gateway + DIR/opencode.json listing
 //	                                             every network model + OpenCode in DIR (local only);
 //	                                             GOBLIN_HARNESS=kilo uses Kilo Code and kilo.json instead
 //	--local-only (or GOBLIN_LOCAL_ONLY=1)        never start a launcher that is not on a local model
@@ -33,6 +33,8 @@
 //	                                             free place on the network; files or a git project go with it; prints HOST ID
 //	goblin-agent speeds [--force]                measure new computers (--force: all), print where the next agents would go
 //	goblin-agent get HOST PATH LOCALFILE         fetch a file from another computer
+//	--level L                                    new any: how hard the task is (easy, medium, hard, very-hard): Goblin weighs
+//	                                             each place's chance (model ranking) against its speed
 //	--why TEXT                                   new HOST in the orchestrator: what the work needs on that computer; without
 //	                                             it Goblin chooses (exit 8)
 //	--keep                                       new: a chat for the user, not a helper: `finish` does not close it
@@ -280,8 +282,18 @@ var force bool
 // plan --one-piece TEXT: why a big step cannot be divided
 var onePiece string
 
-// new HOST --why TEXT: why the orchestrator names the computer itself
+// new HOST --why TEXT: why the Overlord names the computer itself
 var why string
+
+// new any / speeds --level: how hard the task is (elo.go)
+var level string
+
+// isOverlord: this runs in the Overlord's chat. "orchestrator" was its name until 2026-12-21 and still is the launcher's
+// kind on the computers, so both count (the rule about paid cloud agents hangs on this).
+func isOverlord() bool {
+	k := os.Getenv("GOBLIN_KIND")
+	return k == "orchestrator" || k == "overlord"
+}
 
 // new any --send FILE: files the helper needs, copied to the computer it runs on
 var sendFiles []string
@@ -325,6 +337,13 @@ func flags(in []string) (args []string, prompt string, asJSON bool) {
 			localOnly = true
 		case "--force":
 			force = true
+		case "--level":
+			if i+1 < len(in) {
+				if level = levelOf(in[i+1]); level == "" {
+					die("--level %q: how hard is the task? easy, medium, hard or very-hard", in[i+1])
+				}
+				i++
+			}
 		case "--why":
 			if i+1 < len(in) {
 				why = in[i+1]
@@ -468,9 +487,9 @@ func main() {
 		port := 0
 		fmt.Sscan(a[4], &port)
 		bridge(a[1], a[2], a[3], port)
-	case "orchestrate":
+	case "overlord", "orchestrate": // orchestrate: its name until 2026-12-21, still in older settings
 		need(2)
-		orchestrate(a[1], a[2:])
+		overlord(a[1], a[2:])
 	case "ask":
 		need(3)
 		ask(a[1], strings.Join(a[2:], " "))
@@ -546,7 +565,7 @@ func main() {
 		fetchFile(findHost(a[1]), a[2], a[3])
 	case "new":
 		need(3)
-		if !keep && os.Getenv("GOBLIN_KIND") == "orchestrator" && noJob() {
+		if !keep && isOverlord() && noJob() {
 			die(`no job is open, so this helper would never be closed. First: goblin-agent plan "<goal>" -- "<step>" ... (a chat your user asked for, to use themselves: add --keep)`)
 		}
 		anywhere := strings.EqualFold(a[1], "any")
@@ -556,7 +575,13 @@ func main() {
 			unlock = lock("place", 90*time.Second) // until this agent is there and counted
 			defer unlock()
 			ns = gather(network())
-			next := nextPlaces(allPlaces(ns), loadKnowledge(), modelOrder(), 1)
+			ps, k := allPlaces(ns), knowledgeFor(level)
+			if level == "" && isOverlord() && k.elo.ok && len(modelOrder()) == 0 {
+				unlock()
+				fmt.Fprintln(os.Stderr, "Not started: say how hard this task is, so that Goblin can choose the right model. The same command again with\n"+levelHelp)
+				quit(8)
+			}
+			next := nextPlaces(ps, k, modelOrder(), 1)
 			if len(next) == 0 {
 				unlock()
 				fmt.Fprintln(os.Stderr, "goblin-agent: every place on the network is taken: wait for a helper to finish, then start this one")
@@ -566,6 +591,9 @@ func main() {
 				a = a[1:]
 			}
 			a = []string{"new", next[0].Host, next[0].Kind, a[2]}
+			if k.elo.ok && len(modelOrder()) == 0 {
+				fmt.Fprintf(os.Stderr, "%s task -> %s, %s: %s\n", k.elo.level, next[0].Host, next[0].Model, k.elo.explain(next[0], ps, k.Speeds[next[0].key()].each(next[0].Used)))
+			}
 		}
 		h := findHost(a[1])
 		var ls []core.Launcher
@@ -577,13 +605,13 @@ func main() {
 		for _, l := range ls {
 			cloud = cloud || l.Kind == a[2] && isCloud(l)
 		}
-		if !anywhere && !keep && !cloud && strings.TrimSpace(why) == "" && os.Getenv("GOBLIN_KIND") == "orchestrator" {
+		if !anywhere && !keep && !cloud && strings.TrimSpace(why) == "" && isOverlord() {
 			if msg := byName(h.Name, gather(network())); msg != "" {
 				fmt.Fprintln(os.Stderr, msg)
 				quit(8)
 			}
 		}
-		if why != "" && !anywhere && !keep && !cloud && len(a) > 4 && os.Getenv("GOBLIN_KIND") == "orchestrator" {
+		if why != "" && !anywhere && !keep && !cloud && len(a) > 4 && isOverlord() {
 			if msg := canTravel(h.Name, a[3], a[4], gather(network())); msg != "" {
 				fmt.Fprintln(os.Stderr, msg)
 				quit(8)
@@ -695,7 +723,7 @@ func main() {
 	}
 }
 
-const usage = `usage: goblin-agent pair [NAME] | hosts | list HOST | launchers HOST | new HOST KIND [NAME] [CWD] | new any NAME [--send F]... [--repo DIR] --prompt T | speeds [--force] | get HOST PATH LOCALFILE | type HOST CHAT TEXT | keys HOST CHAT KEY... | screen HOST CHAT [LINES] | stop HOST CHAT | nodes [--json] | models HOST | ask [HOST/]MODEL TEXT | ask [HOST/]MODEL|auto TEXT [--image F] [--audio F] | route [HOST/]MODEL [--json] | pause HOST | resume HOST | gateway [PORT] | orchestrate DIR | plan GOAL -- STEP... | step N STATE|DONE/ALL [NOTE] | update TEXT | ask-tim QUESTION [--option A]... [--wait S] | ask-cloud HOST KIND WHY | question ID | board | finish --done T [--not-done T] [--needs T] | review --task T [--diff F|-] [--tests F] [--not MODEL] [--model M]
+const usage = `usage: goblin-agent pair [NAME] | hosts | list HOST | launchers HOST | new HOST KIND [NAME] [CWD] | new any NAME [--level easy|medium|hard|very-hard] [--send F]... [--repo DIR] --prompt T | speeds [--level L] [--force] | get HOST PATH LOCALFILE | type HOST CHAT TEXT | keys HOST CHAT KEY... | screen HOST CHAT [LINES] | stop HOST CHAT | nodes [--json] | models HOST | ask [HOST/]MODEL TEXT | ask [HOST/]MODEL|auto TEXT [--image F] [--audio F] | route [HOST/]MODEL [--json] | pause HOST | resume HOST | gateway [PORT] | overlord DIR | plan GOAL -- STEP... | step N STATE|DONE/ALL [NOTE] | update TEXT | ask-tim QUESTION [--option A]... [--wait S] | ask-cloud HOST KIND WHY | question ID | board | finish --done T [--not-done T] [--needs T] | review --task T [--diff F|-] [--tests F] [--not MODEL] [--model M]
 
 `
 
@@ -849,7 +877,7 @@ type nodeInfo struct {
 	Name, ID string
 	Online   bool
 	Hub      bool // the network's meeting point; it moves when computers come and go
-	Home     bool // the computer this runs on: the orchestrator's own, the primary one
+	Home     bool // the computer this runs on: the Overlord's own, the primary one
 	Via      string
 	Power    struct {
 		AC      bool `json:"ac"`
@@ -863,7 +891,7 @@ type nodeInfo struct {
 	Load      *nodeLoad       `json:"load,omitempty"` // model servers' load, GPUs, routed work on/off (nodes 0.3+)
 }
 
-// nodes: what every computer can do right now (the orchestrator's planning input).
+// nodes: what every computer can do right now (the Overlord's planning input).
 func nodes(asJSON bool) {
 	out := gather(network())
 	if asJSON {

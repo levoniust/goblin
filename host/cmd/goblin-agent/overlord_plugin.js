@@ -1,8 +1,8 @@
-// Goblin orchestrator guard (OpenCode / Kilo plugin). `goblin-agent orchestrate` writes this file at every start: do not
+// Goblin Overlord guard (OpenCode / Kilo plugin). `goblin-agent overlord` writes this file at every start: do not
 // edit it here. Rules in a text file are not enough for small models (2026-12-13: 4 of 11 small jobs ran without a plan,
 // so the person saw an empty screen). This makes them hold:
 //   1. no plan on the screen yet -> every tool that does work is refused, with the way out in the message;
-//   2. files outside the orchestrator's own folder are never edited by it, only by its workers;
+//   2. files outside the Overlord's own folder are never edited by it, only by its workers;
 //   3. it stopped, but the job is still open and nothing runs and nobody was asked -> it is told to go on (twice at most).
 //   4. paid cloud agents (Claude, ChatGPT) are never started past goblin-agent, which asks the person first (cloud.go).
 // If the board can't be read nothing is refused, except by rule 4.
@@ -41,7 +41,7 @@ const GO_ON =
   "They do not read this chat. Do one of these now: go on with the next step; ask them with goblin-agent ask-tim \"...\" --option \"...\"; " +
   "or end the job with goblin-agent finish --done \"...\" --not-done \"...\".";
 
-export const GoblinOrchestrator = async ({ client, directory }) => {
+export const GoblinOverlord = async ({ client, directory }) => {
   const root = path.resolve(directory);
   const inside = (p) => {
     const r = path.relative(root, path.resolve(root, String(p ?? "")));

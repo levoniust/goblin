@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// Board commands (orchestrator v2): the chat this agent runs in publishes a simple progress board
+// Board commands (Overlord v2): the chat this agent runs in publishes a simple progress board
 // that Switchboard shows as its default screen: steps (progress %), short updates, questions with option buttons and
 // a note. They act on the agent's own chat on its own computer.
 //   plan GOAL -- STEP...         set the goal and steps (re-planning keeps finished steps)
@@ -21,9 +21,9 @@ import (
 //   update TEXT                  one line on the timeline
 //   ask-tim QUESTION [--option A]... [--wait SECONDS]   wait for the answer; prints the option and the note
 //   question ID                  the answer to an earlier question (if any)
-//   board                        has this chat an open job? (for the plugin of `orchestrate`)
+//   board                        has this chat an open job? (for the plugin of `overlord`)
 //   finish --done T [--not-done T] [--needs T]   the job has ended: what is done, what is not, what the user must do;
-//                                closes the chats the orchestrator started for it, on every computer (helpers.go)
+//                                closes the chats the Overlord started for it, on every computer (helpers.go)
 // Helpers (new, wait, type, stop) appear on the board by themselves.
 // GOBLIN_NOTIFY = a program run as `PROGRAM TITLE MESSAGE` for questions, failed steps and the end (a phone push).
 
@@ -234,20 +234,20 @@ func boardCmd(a []string, opts []string, wait time.Duration) bool {
 			die(`plan GOAL -- "step 1" "step 2" ...`)
 		}
 		steps, sizes := planSteps(steps)
-		if msg := tooBig(steps, sizes); msg != "" && onePiece == "" && os.Getenv("GOBLIN_KIND") == "orchestrator" {
+		if msg := tooBig(steps, sizes); msg != "" && onePiece == "" && isOverlord() {
 			fmt.Fprintln(os.Stderr, msg)
 			quit(8)
 		}
 		boardOp(map[string]any{"op": "plan", "goal": goal, "steps": steps, "sizes": sizes})
 		fmt.Printf("plan set: %d steps\n", len(steps))
-		if os.Getenv("GOBLIN_KIND") == "orchestrator" {
+		if isOverlord() {
 			if nv, err := tryNetwork(); err == nil {
 				ns := gather(nv)
 				measureLater(allPlaces(ns))
 				fmt.Print(whoCanHelp(ns))
 			}
 		}
-	case "board": // for the orchestrator's plugin: {"state":"none|open|closed","questions":open ones,"helpers":busy ones}
+	case "board": // for the Overlord's plugin: {"state":"none|open|closed","questions":open ones,"helpers":busy ones}
 		b, _ := json.Marshal(boardState())
 		fmt.Println(string(b))
 	case "step":
@@ -281,7 +281,7 @@ func boardCmd(a []string, opts []string, wait time.Duration) bool {
 				die("not finished yet, these steps are still open on your user's screen: %s. Mark each one (goblin-agent step N done|failed|skipped \"...\"), or say what is missing with --not-done", open)
 			}
 		}
-		if os.Getenv("GOBLIN_KIND") == "orchestrator" {
+		if isOverlord() {
 			closeHelpers(endReport["not-done"] != "")
 		}
 		boardOp(map[string]any{"op": "close", "result": map[string]string{"done": endReport["done"], "not_done": endReport["not-done"], "needs": endReport["needs"]}})

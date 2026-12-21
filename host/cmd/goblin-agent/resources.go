@@ -9,11 +9,11 @@ import (
 	"time"
 )
 
-// The orchestrator saw three free places on another computer and still gave a job of several parts to one helper
+// The Overlord saw three free places on another computer and still gave a job of several parts to one helper
 // (2026-12-13). So `plan` tells it, at the moment it decides, who has room now.
 
 // inUse: somebody is using this computer's GPU for something else (a game): no request runs on its models, yet it is busy.
-// Not asked of the orchestrator's own computer: that also does other work of the house (pictures, speech).
+// Not asked of the Overlord's own computer: that also does other work of the house (pictures, speech).
 func (n nodeInfo) inUse() bool {
 	if n.Load == nil || n.Home {
 		return false
@@ -31,28 +31,29 @@ func (n nodeInfo) inUse() bool {
 	return false
 }
 
-// whoCanHelp: said when the orchestrator makes its plan.
+// whoCanHelp: said when the Overlord makes its plan.
 func whoCanHelp(ns []nodeInfo) string {
-	next := whereNext(allPlaces(ns), 6)
+	next := whereNext(allPlaces(ns), "", 6)
 	if next == "" {
 		return ""
 	}
-	return "Goblin gives each agent you start the strongest and fastest free place on the network. The next ones go to:\n" + next +
+	return "Goblin puts each agent where its task is expected to be done right soonest (chance of success and speed). The next ones for medium tasks go to:\n" + next +
+		levelHelp + "\n" +
 		"Parts that do not need each other's result: one step and one agent EACH, all started before you wait for any:\n" +
-		"  goblin-agent new any \"Worker: <name>\" --send <file or folder> --prompt \"<task>\"     (files go along)\n" +
-		"  goblin-agent new any \"Worker: <name>\" --repo <git project> --prompt \"<task>\"       (a project goes along, the work comes back on a branch)\n" +
+		"  goblin-agent new any \"Worker: <name>\" --level <level> --send <file or folder> --prompt \"<task>\"     (files go along)\n" +
+		"  goblin-agent new any \"Worker: <name>\" --level <level> --repo <git project> --prompt \"<task>\"       (a project goes along, the work comes back on a branch)\n" +
 		"Only a job of a minute or two, or parts that need the one before: one agent.\n"
 }
 
-// byName: "" = go ahead. The orchestrator names a computer itself only with a reason: left to choose, it put every agent
+// byName: "" = go ahead. The Overlord names a computer itself only with a reason: left to choose, it put every agent
 // on its own computer (2026-12-13), and advice did not change that.
 func byName(host string, ns []nodeInfo) string {
-	ps := nextPlaces(allPlaces(ns), loadKnowledge(), modelOrder(), 1)
+	ps := nextPlaces(allPlaces(ns), knowledgeFor(level), modelOrder(), 1)
 	if len(ps) == 0 {
 		return ""
 	}
-	return "Not started: Goblin chooses the computer, the strongest and fastest free place first (now: " + ps[0].Host + "). Use\n" +
-		"  goblin-agent new any \"<name>\" --send <file or folder> --prompt \"<task>\"   or, for a git project,   --repo <project folder>\n" +
+	return "Not started: Goblin chooses the computer, the one where the task is expected to be done right soonest (now: " + ps[0].Host + "). Use\n" +
+		"  goblin-agent new any \"<name>\" --level <easy|medium|hard|very-hard> --send <file or folder> --prompt \"<task>\"   or, for a git project,   --repo <project folder>\n" +
 		"Only when the work cannot leave " + host + " (it needs keys, notes, services or programs that are only there): the same command again with --why \"<what it needs there>\"."
 }
 
@@ -132,7 +133,7 @@ const sendLimit = 24 << 20
 // canTravel: the first time a computer is named with a reason although its folder could simply go along ("the report has to
 // be written here" was such a reason, 2026-12-13), Goblin shows the command that does that. The second time it goes ahead.
 func canTravel(host, name, folder string, ns []nodeInfo) string {
-	ps := nextPlaces(allPlaces(ns), loadKnowledge(), modelOrder(), 1)
+	ps := nextPlaces(allPlaces(ns), knowledgeFor(level), modelOrder(), 1)
 	if len(ps) == 0 || ps[0].Host == host {
 		return ""
 	}

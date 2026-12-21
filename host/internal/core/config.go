@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 )
 
-const Version = "0.13.0"
+const Version = "0.14.0"
 
 // API is the major version of the client API (docs/PROTOCOL.md). Changes inside one major version only add things;
 // a breaking change is API 2, and nodes keep serving API 1 for at least one release.
@@ -37,15 +37,15 @@ type Launcher struct {
 	Accent  int    `json:"accent" yaml:"accent"`                       // skin colour 1 or 2
 	Icon    string `json:"icon" yaml:"icon"`                           // cloud|chip|terminal|spark
 	Process string `json:"process,omitempty" yaml:"process,omitempty"` // text in a process command line that identifies this launcher
-	Model   string `json:"model,omitempty" yaml:"model,omitempty"`     // the model it uses (an id from /api/models), for the orchestrator
+	Model   string `json:"model,omitempty" yaml:"model,omitempty"`     // the model it uses (an id from /api/models), for the Overlord
 	Local   *bool  `json:"local,omitempty" yaml:"local,omitempty"`     // runs on a local model; unset = guessed (IsLocal)
-	// Orchestrator: this launcher is the network's orchestrator (Switchboard's pinned "Goblin" chat starts it).
+	// Orchestrator: this launcher is the network's Overlord (Switchboard's pinned "Goblin" chat starts it).
 	Orchestrator bool `json:"orchestrator,omitempty" yaml:"orchestrator,omitempty"`
 	// Health: set by the node (never in goblin.yaml) when the launcher's account can't be used right now (0.5.0).
 	Health *Health `json:"health,omitempty" yaml:"-"`
 }
 
-// IsLocal: the launcher runs on a local model (the orchestrator only uses these). Set `local:` in goblin.yaml to be
+// IsLocal: the launcher runs on a local model (the Overlord only uses these). Set `local:` in goblin.yaml to be
 // sure; unset, cloud Claude Code (command claude, icon cloud) counts as not local and everything else as local.
 func (l Launcher) IsLocal() bool {
 	if l.Local != nil {
@@ -284,7 +284,7 @@ type ModelEndpoint struct {
 	// Start: command that starts the server when a request comes and it is not running (e.g. a laptop's router
 	// that stops when idle). Same characters as launcher commands (no quotes, pipes or ;).
 	Start string `json:"start,omitempty" yaml:"start,omitempty"`
-	// Manual: never picked automatically (routing, review, the orchestrator); only when asked for as HOST/model. For
+	// Manual: never picked automatically (routing, review, the Overlord); only when asked for as HOST/model. For
 	// servers with a side effect, e.g. one that unloads the house model to load its own (0.7.0).
 	Manual bool `json:"manual,omitempty" yaml:"manual,omitempty"`
 }

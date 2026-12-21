@@ -11,7 +11,7 @@ import (
 
 // Claude account health (0.5.0): when Claude Code stops working because the account hit a usage limit, the login ran
 // out or the subscription is not paid, Goblin notices it (the StopFailure hook, or the error text a chat shows),
-// remembers it per computer, and clients and the orchestrator route around it until it is back.
+// remembers it per computer, and clients and the Overlord route around it until it is back.
 
 // Health states. An empty or "ok" state means the launcher can be used.
 const (

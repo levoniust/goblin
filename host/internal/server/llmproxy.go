@@ -16,7 +16,7 @@ import (
 
 // llmProxy: /api/llm/<server>/v1/... forwards a client's model request (chat completions, models, …) to one of this
 // node's model servers from the registry, streaming the answer back. With the relay, any paired client or agent
-// can use any model on the Goblin network (2026-11-18: the orchestrator uses any model, nothing hard-coded).
+// can use any model on the Goblin network (2026-11-18: the Overlord uses any model, nothing hard-coded).
 func (s *Server) llmProxy(w http.ResponseWriter, r *http.Request) {
 	name, rest := r.PathValue("server"), r.PathValue("rest")
 	if !strings.HasPrefix(rest, "v1/") || strings.Contains(rest, "..") {

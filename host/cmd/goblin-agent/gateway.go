@@ -20,7 +20,7 @@ import (
 	"github.com/levoniust/goblin/host/internal/core"
 )
 
-// A local OpenAI-compatible gateway to every model on the Goblin network (2026-11-18: the orchestrator uses any
+// A local OpenAI-compatible gateway to every model on the Goblin network (2026-11-18: the Overlord uses any
 // model on the network, nothing hard-coded). Model ids are "<Host>:<model>"; requests go through that computer's
 // Goblin (/api/llm), relayed when needed, streamed back.
 
@@ -199,16 +199,16 @@ func harnessModels(all []candidate) (models map[string]any, start string) {
 	return models, start
 }
 
-// The guard that keeps the orchestrator's screen true: no work without a plan, no silent stop.
+// The guard that keeps the Overlord's screen true: no work without a plan, no silent stop.
 //
-//go:embed orchestrator_plugin.js
-var orchestratorPlugin string
+//go:embed overlord_plugin.js
+var overlordPlugin string
 
-// orchestrate: the orchestrator launcher. Starts the gateway, writes the harness's config in DIR so its /model lists every
+// overlord: the Overlord launcher. Starts the gateway, writes the harness's config in DIR so its /model lists every
 // model on the network, then runs the harness in DIR (local only) and exits with it. The harness is OpenCode; Kilo Code
 // (a fork of it, same config shape) only when asked for with GOBLIN_HARNESS=kilo, never as a silent fallback.
-func orchestrate(dir string, args []string) {
-	harness, file, schema, err := orchestratorHarness(os.Getenv("GOBLIN_HARNESS"))
+func overlord(dir string, args []string) {
+	harness, file, schema, err := overlordHarness(os.Getenv("GOBLIN_HARNESS"))
 	if err != nil {
 		die("%v", err)
 	}
@@ -222,9 +222,10 @@ func orchestrate(dir string, args []string) {
 	if err != nil {
 		die("%v", err)
 	}
-	guard := filepath.Join(abs, ".goblin", "orchestrator.js")
+	guard := filepath.Join(abs, ".goblin", "overlord.js")
+	os.Remove(filepath.Join(abs, ".goblin", "orchestrator.js")) // its name until 2026-12-21
 	os.MkdirAll(filepath.Dir(guard), 0o755)
-	if err := os.WriteFile(guard, []byte(orchestratorPlugin), 0o644); err != nil {
+	if err := os.WriteFile(guard, []byte(overlordPlugin), 0o644); err != nil {
 		die("%v", err)
 	}
 	cfg := map[string]any{
@@ -273,15 +274,15 @@ func orchestrate(dir string, args []string) {
 	}
 }
 
-// orchestratorHarness: the program the orchestrator runs on, its config file and that file's schema.
-func orchestratorHarness(want string) (program, file, schema string, err error) {
+// overlordHarness: the program the Overlord runs on, its config file and that file's schema.
+func overlordHarness(want string) (program, file, schema string, err error) {
 	switch want {
 	case "", "opencode":
 		return "opencode", "opencode.json", "https://opencode.ai/config.json", nil
 	case "kilo":
 		return "kilo", "kilo.json", "https://app.kilo.ai/config.json", nil
 	}
-	return "", "", "", fmt.Errorf("GOBLIN_HARNESS=%s: only opencode or kilo can run the orchestrator", want)
+	return "", "", "", fmt.Errorf("GOBLIN_HARNESS=%s: only opencode or kilo can run the Overlord", want)
 }
 
 // fileURL: /x/y -> file:///x/y, C:/x/y -> file:///C:/x/y.

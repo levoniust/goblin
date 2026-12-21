@@ -10,14 +10,14 @@ import (
 	"github.com/levoniust/goblin/host/internal/core"
 )
 
-// Cloud agents (Claude, ChatGPT) use up a person's paid plan, so the orchestrator never uses one by itself. It may ask:
+// Cloud agents (Claude, ChatGPT) use up a person's paid plan, so the Overlord never uses one by itself. It may ask:
 // `ask-cloud HOST KIND "why"` puts one fixed question on the person's screen, and only its Yes opens that launcher, for
 // that computer and that job (a new job has a new board, without the old answers). --force does not get around it.
 
 const cloudYes = "Yes, for this job"
 
-// gated: this runs for the orchestrator (also when it dropped GOBLIN_LOCAL_ONLY), or somebody asked for local only.
-func gated() bool { return localOnly || os.Getenv("GOBLIN_KIND") == "orchestrator" }
+// gated: this runs for the Overlord (also when it dropped GOBLIN_LOCAL_ONLY), or somebody asked for local only.
+func gated() bool { return localOnly || isOverlord() }
 
 // isCloud: by what the launcher runs too, so a `local: true` left in some computer's goblin.yaml opens nothing.
 func isCloud(l core.Launcher) bool {

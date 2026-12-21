@@ -14,7 +14,7 @@ import (
 // neither costs a model call:
 //  1. the title the program gives its terminal: Claude Code, OpenCode and Kilo name their conversations there;
 //  2. for the others (Pi), or until there is a title: the first words of the first message (from the hooks).
-// A name a person (or the orchestrator, for a worker) chose is never touched. Renaming a chat to "" makes it name itself.
+// A name a person (or the Overlord, for a worker) chose is never touched. Renaming a chat to "" makes it name itself.
 
 const autoNameMax = 38 // bytes; core.CleanName cuts at 40
 

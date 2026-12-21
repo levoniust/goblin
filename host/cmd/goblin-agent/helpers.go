@@ -8,7 +8,7 @@ import (
 	"sync"
 )
 
-// The orchestrator's helper chats end with its job. Telling a model to stop them is not enough: it ended a job and forgot
+// The Overlord's helper chats end with its job. Telling a model to stop them is not enough: it ended a job and forgot
 // the helper, whose chat stayed open all day (2026-12-13). So `finish` closes them, and `new` needs an open job.
 
 type jobHelper struct{ Host, Chat, State string }
@@ -23,7 +23,7 @@ func noJob() bool {
 	return b.Closed || len(b.Steps) == 0
 }
 
-// helpersOf picks the chats on one computer that the orchestrator `by` started as helpers: the ones on its board, and
+// helpersOf picks the chats on one computer that the Overlord `by` started as helpers: the ones on its board, and
 // ones left over from before that carry the helper name. `by` must always match: chat and pane ids are used again after
 // a restart, so neither an id nor `by` alone is proof.
 func helpersOf(cs []chat, host, by string, known []jobHelper) []chat {

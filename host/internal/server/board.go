@@ -13,9 +13,9 @@ import (
 	"github.com/levoniust/goblin/host/internal/core"
 )
 
-// Boards (orchestrator v2): a chat can publish a simple progress board: a goal, steps (progress % =
+// Boards (Overlord v2): a chat can publish a simple progress board: a goal, steps (progress % =
 // steps done / steps), short updates and questions for the person with option buttons and a note. Switchboard shows
-// it as the orchestrator's default screen; the raw terminal stays one tap away. Stored per chat in <home>/boards.
+// it as the Overlord's default screen; the raw terminal stays one tap away. Stored per chat in <home>/boards.
 //
 //   GET  /api/boards                 every board on this computer (newest first, without long histories)
 //   GET  /api/board/{sid}            one board
@@ -58,7 +58,7 @@ type Step struct {
 type Update struct {
 	TS   int64  `json:"ts"`
 	Text string `json:"text"`
-	Auto bool   `json:"auto,omitempty"` // written by Goblin ("still working …"), not by the orchestrator
+	Auto bool   `json:"auto,omitempty"` // written by Goblin ("still working …"), not by the Overlord
 }
 
 type Question struct {

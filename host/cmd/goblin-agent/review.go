@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-// review (orchestrator v2, rec 3): a DIFFERENT model checks a worker's result: the task, the diff and the test output
+// review (Overlord v2, rec 3): a DIFFERENT model checks a worker's result: the task, the diff and the test output
 // go in, a verdict comes out, forced into JSON by the model server's grammar (response_format json_schema):
 //   {"verdict":"ok"|"fix","issues":["..."],"summary":"..."}
 // Reviewer = --model M, else picked from what is on the network right now (reviewers()). "same_model": true in the

@@ -45,7 +45,7 @@ func order(ps []place, k knowledge, list []string, n int) string {
 	return strings.Join(s, " ")
 }
 
-// Main = the primary computer (8 places, its orchestrator uses one), Fast = a faster computer with the same model and
+// Main = the primary computer (8 places, its Overlord uses one), Fast = a faster computer with the same model and
 // 3 places, Small = a weaker model.
 func TestNextPlaces(t *testing.T) {
 	ps := []place{

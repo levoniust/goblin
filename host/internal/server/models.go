@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// Model registry (punch list P7, the orchestrator's "what can each computer run"): the model servers on this node
+// Model registry (punch list P7, the Overlord's "what can each computer run"): the model servers on this node
 // (llama.cpp servers and routers, Ollama, anything OpenAI-compatible) found on the usual local ports, plus the ones
 // listed in goblin.yaml `models:` (e.g. a LAN box that is not a Goblin node). All of them are local models.
 
@@ -68,7 +68,7 @@ type seenServer struct {
 
 // keepStopped: a server that went away keeps its models (state "stopped") this long, so a restart doesn't make them
 // vanish; after that they are gone from the registry. Servers with a `start:` command keep them: they can come back
-// on request. (12-12: models deleted days ago were still offered to the orchestrator.)
+// on request. (12-12: models deleted days ago were still offered to the Overlord.)
 const keepStopped = 10 * time.Minute
 
 func (s *Server) modelServers(ctx context.Context) []ModelServer {

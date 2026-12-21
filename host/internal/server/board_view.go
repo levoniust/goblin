@@ -10,7 +10,7 @@ import (
 // Goblin works it out from the steps, the questions and what it sees of the chats, so it does not depend on the
 // model remembering to say it.
 
-// Helper is a worker chat of this job, on any computer. goblin-agent reports it when the orchestrator starts, waits for
+// Helper is a worker chat of this job, on any computer. goblin-agent reports it when the Overlord starts, waits for
 // or stops one.
 type Helper struct {
 	Host  string `json:"host"` // computer name
@@ -116,7 +116,7 @@ func (x *Board) working() (Step, bool) {
 	return Step{}, false
 }
 
-// quietLine: Goblin's own news about a job that said nothing for a while. chat = the orchestrator chat's status.
+// quietLine: Goblin's own news about a job that said nothing for a while. chat = the Overlord chat's status.
 func (x *Board) quietLine(chat string) string {
 	st, _ := x.working()
 	n := x.busyHelpers()
@@ -182,7 +182,7 @@ func (x *Board) eta(now int64) (int, int) {
 	return lo, hi
 }
 
-// view: live = the orchestrator chat still exists; chat = its status.
+// view: live = the Overlord chat still exists; chat = its status.
 func (x *Board) view(live bool, chat string, now int64) *View {
 	v := &View{Left: []string{}}
 	failed, has := "", false
@@ -214,7 +214,7 @@ func (x *Board) view(live bool, chat string, now int64) *View {
 	case x.Closed:
 		v.State, v.Now = "finished", "The job is finished"
 	case !live:
-		v.State, v.Now = "stopped", "The Orchestrator chat was closed before the job was finished"
+		v.State, v.Now = "stopped", "The Overlord chat was closed before the job was finished"
 	case x.open() > 0:
 		v.State, v.Now = "needs_you", "Waiting for your answer"
 	case chat == "permission" || chat == "question":
@@ -237,7 +237,7 @@ func (x *Board) view(live bool, chat string, now int64) *View {
 		switch {
 		case chat != "" && chat != "working" && x.busyHelpers() == 0:
 			v.State, v.Now = "paused", "Paused between two steps"
-		case len(v.Left) > 0: // the next one, even when the orchestrator forgot to say it began
+		case len(v.Left) > 0: // the next one, even when the Overlord forgot to say it began
 			v.State, v.Now, v.Left = "working", "Starting: "+v.Left[0], v.Left[1:]
 		default:
 			v.State, v.Now = "working", "Finishing up"

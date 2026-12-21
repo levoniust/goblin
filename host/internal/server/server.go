@@ -393,7 +393,7 @@ func PairLink(home string, cfg *core.Config, id *core.Identity, netID string) (s
 	return "goblin://pair/" + base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-// power: {"ac": on mains, "battery": percent or -1} (the orchestrator leaves laptops on battery alone).
+// power: {"ac": on mains, "battery": percent or -1} (the Overlord leaves laptops on battery alone).
 func power() map[string]any {
 	ac, b := core.Power()
 	return map[string]any{"ac": ac, "battery": b}

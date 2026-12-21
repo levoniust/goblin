@@ -20,6 +20,10 @@ import (
 // levels: how hard a task is, mapped onto the ranking's own task ratings (a share of the way from its easiest to its hardest).
 var levels = map[string]float64{"easy": 0, "medium": 0.5, "hard": 0.75, "very-hard": 1}
 
+// levelHelp: said to the Overlord, which rates every task.
+const levelHelp = "--level easy (one small, clear change), medium (a normal task: several steps, some searching), " +
+	"hard (precise rules, or bugs nobody has pointed at) or very-hard (a real puzzle, or many parts that must all fit)."
+
 const (
 	lowChance  = 0.3   // below this a place is a last resort
 	eloScale   = 400.0 // the ranking's scale (Bradley-Terry, base 10)
@@ -57,6 +61,7 @@ type eloView struct {
 	level  string
 	target float64 // the task rating this task is compared with
 	r      ranking
+	quiz   map[string]float64 // model (lower case) -> share of the short quiz it got right
 }
 
 // loadRanking: from the computer that keeps it (any one that answers /api/ranking), kept for a few minutes; an old copy
@@ -86,10 +91,40 @@ func loadRanking() (ranking, bool) {
 	return ranking{}, false
 }
 
-// eloFor: the view for a task of this level ("" = medium).
-func eloFor(level string) eloView {
+// knowledgeFor: what is known about the network, with the ranking as seen from a task of this level ("" = medium).
+func knowledgeFor(level string) knowledge {
+	k := loadKnowledge()
 	r, ok := loadRanking()
-	return viewOf(r, ok, level)
+	k.elo = viewOf(r, ok, level)
+	k.elo.quiz = quizShares(k)
+	return k
+}
+
+func quizShares(k knowledge) map[string]float64 {
+	right, asked := map[string]int{}, map[string]int{}
+	for key, q := range k.Quality {
+		if q.Version == quizVersion && q.Asked > 0 {
+			m := strings.ToLower(key[strings.LastIndex(key, "|")+1:])
+			right[m], asked[m] = right[m]+q.Right, asked[m]+q.Asked
+		}
+	}
+	out := map[string]float64{}
+	for m, n := range asked {
+		out[m] = float64(right[m]) / float64(n)
+	}
+	return out
+}
+
+// levelOf: the level as typed, in its one spelling; "" = not a level.
+func levelOf(s string) string {
+	s = strings.NewReplacer(" ", "-", "_", "-").Replace(strings.ToLower(strings.TrimSpace(s)))
+	if s == "veryhard" {
+		s = "very-hard"
+	}
+	if _, ok := levels[s]; ok {
+		return s
+	}
+	return ""
 }
 
 func viewOf(r ranking, ok bool, level string) eloView {
@@ -118,22 +153,26 @@ func (e eloEntry) usable() bool { return e.ModelID != "" && e.Kind != "old" && e
 
 // matches: the entries that best stand for this place: the same model and program on the same computer; else the same model
 // on that computer; else the same model anywhere (a model is about as good on another computer; speed is measured apart).
+// Entries that did every task go before those still being tested.
 func (v eloView) matches(p place) []eloEntry {
-	var exact, samePC, anywhere []eloEntry
+	var in [6][]eloEntry
 	for _, e := range v.r.Models {
 		if !e.usable() || !strings.EqualFold(e.ModelID, p.Model) {
 			continue
 		}
-		switch {
-		case strings.EqualFold(e.PC, p.Host) && strings.EqualFold(e.ProgramID, p.Kind):
-			exact = append(exact, e)
-		case strings.EqualFold(e.PC, p.Host):
-			samePC = append(samePC, e)
-		default:
-			anywhere = append(anywhere, e)
+		n := 2
+		if strings.EqualFold(e.PC, p.Host) {
+			n = 1
+			if strings.EqualFold(e.ProgramID, p.Kind) {
+				n = 0
+			}
 		}
+		if len(e.Tasks) < len(v.r.Tasks) {
+			n += 3
+		}
+		in[n] = append(in[n], e)
 	}
-	for _, m := range [][]eloEntry{exact, samePC, anywhere} {
+	for _, m := range in {
 		if len(m) > 0 {
 			return m
 		}
@@ -141,26 +180,40 @@ func (v eloView) matches(p place) []eloEntry {
 	return nil
 }
 
-// rating: the place's Elo; not rated yet = as low as the lowest rated model of the network (cautious until the
-// automatic tests have rated it; then it takes its real place).
+func mean(es []eloEntry) float64 {
+	sum := 0.0
+	for _, e := range es {
+		sum += e.Rating
+	}
+	return sum / float64(len(es))
+}
+
+// rating: the place's Elo. Not tested yet: the rating of the tested model that did about as well on the short quiz every
+// new model gets (quiz.go), so a new computer is used at once; no quiz either: the lowest rating there is.
 func (v eloView) rating(p place) (float64, bool) {
 	if m := v.matches(p); len(m) > 0 {
-		sum := 0.0
-		for _, e := range m {
-			sum += e.Rating
-		}
-		return sum / float64(len(m)), true
+		return mean(m), true
 	}
-	low, any := 0.0, false
+	low, near, dist := math.Inf(1), 0.0, math.Inf(1)
+	mine, asked := v.quiz[strings.ToLower(p.Model)]
 	for _, e := range v.r.Models {
-		if e.usable() && (!any || e.Rating < low) {
-			low, any = e.Rating, true
+		if !e.usable() {
+			continue
+		}
+		low = min(low, e.Rating)
+		if q, ok := v.quiz[strings.ToLower(e.ModelID)]; ok && asked {
+			if d := math.Abs(q - mine); d < dist || d == dist && e.Rating < near {
+				near, dist = e.Rating, d
+			}
 		}
 	}
-	if !any {
-		return v.target, false // nothing rated: every place equal, speed decides
+	switch {
+	case !math.IsInf(dist, 1):
+		return near, false
+	case !math.IsInf(low, 1):
+		return low, false
 	}
-	return low, false
+	return v.target, false // nothing tested at all: every place equal, speed decides
 }
 
 // chance: of getting a task of this level right (Elo against the task's rating).
@@ -169,34 +222,55 @@ func (v eloView) chance(p place) float64 {
 	return 1 / (1 + math.Pow(10, (v.target-r)/eloScale))
 }
 
-// work: tokens one try takes with this model (it thinks a lot or little: from its own test runs), else the network's median.
-func (v eloView) work(p place) float64 {
-	of := func(es []eloEntry) []float64 {
-		var w []float64
-		for _, e := range es {
-			for _, t := range e.Tasks {
-				if t.Passed > 0 && t.Minutes > 0 && e.TPS > 0 {
-					w = append(w, t.Minutes*60*e.TPS)
-				}
-			}
-		}
-		return w
-	}
-	w := of(v.matches(p))
-	if len(w) == 0 {
-		var all []eloEntry
-		for _, e := range v.r.Models {
-			if e.usable() {
-				all = append(all, e)
-			}
-		}
-		w = of(all)
-	}
-	if len(w) == 0 {
-		return 10000
-	}
+func median(w []float64) float64 {
 	slices.Sort(w)
+	if n := len(w); n%2 == 0 {
+		return (w[n/2-1] + w[n/2]) / 2
+	}
 	return w[len(w)/2]
+}
+
+// tokens: what one try at this task took (0 = it never got it right: a try that ran into the time limit says nothing).
+func (e eloEntry) tokens(task string) float64 {
+	for _, t := range e.Tasks {
+		if t.Task == task && t.Passed > 0 {
+			return t.Minutes * 60 * e.TPS
+		}
+	}
+	return 0
+}
+
+// work: tokens one try takes with this model. What such a task usually takes, times how wordy this model is compared with
+// the others on the SAME tasks (one that only passed the easy ones must not look quick because of that).
+func (v eloView) work(p place) float64 {
+	typical, near, dist := map[string]float64{}, 10000.0, math.Inf(1)
+	for _, t := range v.r.Tasks {
+		var w []float64
+		for _, e := range v.r.Models {
+			if x := e.tokens(t.Task); x > 0 && e.usable() {
+				w = append(w, x)
+			}
+		}
+		if len(w) == 0 {
+			continue
+		}
+		typical[t.Task] = median(w)
+		if d := math.Abs(t.Rating - v.target); d < dist {
+			near, dist = typical[t.Task], d
+		}
+	}
+	var wordy []float64
+	for _, e := range v.matches(p) {
+		for task, usual := range typical {
+			if x := e.tokens(task); x > 0 {
+				wordy = append(wordy, x/usual)
+			}
+		}
+	}
+	if len(wordy) == 0 {
+		return near
+	}
+	return near * median(wordy)
 }
 
 // expected: seconds until the task is expected to be done right at this place with one more agent there (each = that
@@ -205,58 +279,44 @@ func (v eloView) expected(p place, each float64) float64 {
 	return v.work(p) / each / max(v.chance(p), 0.01)
 }
 
-// pick: the index of the best free place by the Elo rule, -1 = none. free(i) says whether place i can take one more agent
-// and what one agent would get there; lastHome marks the primary computer's last place (only when nothing else is left).
-func (v eloView) pick(ps []place, each func(int) (float64, bool), lastHome func(int) bool) int {
-	measured := []float64{}
-	for i := range ps {
-		if e, free := each(i); free && e > 0 {
-			measured = append(measured, e)
-		}
+// lastResort: a place that will probably fail this task, while others on the network have a real chance (idle or not).
+func (v eloView) lastResort(p place, ps []place) bool {
+	best := 0.0
+	for _, x := range ps {
+		best = max(best, v.chance(x))
 	}
-	slowest := 1.0
-	if len(measured) > 0 {
-		slowest = slices.Min(measured)
-	}
-	best := -1
-	var top [4]float64
-	for i, p := range ps {
-		e, free := each(i)
-		if !free {
-			continue
-		}
-		if e <= 0 {
-			e = slowest // not measured yet: as slow as the slowest one
-		}
-		x := [4]float64{1, 1, -v.expected(p, e), 1}
-		if lastHome(i) {
-			x[0] = 0
-		}
-		if v.chance(p) < lowChance {
-			x[1] = 0
-		}
-		if p.Home {
-			x[3] = 0
-		}
-		if best < 0 || slices.Compare(x[:], top[:]) > 0 {
-			best, top = i, x
-		}
-	}
-	return best
+	c := v.chance(p)
+	return c < lowChance && c < best/2
 }
 
-// explain: one line about a place for people and the Overlord.
-func (v eloView) explain(p place, each float64) string {
-	r, rated := v.rating(p)
-	how := fmt.Sprintf("Elo %.0f", r)
-	if !rated {
-		how = fmt.Sprintf("not rated yet (counted as %.0f)", r)
+// slowest: the lowest measured speed, taken for a place that is not measured yet.
+func slowest(ps []place, k knowledge) float64 {
+	low := math.Inf(1)
+	for _, p := range ps {
+		if e := k.Speeds[p.key()].each(p.Used + 1); e > 0 {
+			low = min(low, e)
+		}
 	}
-	s := fmt.Sprintf("%s, %.0f%% chance on a %s task", how, 100*v.chance(p), v.level)
+	if math.IsInf(low, 1) {
+		return 1
+	}
+	return low
+}
+
+// explain: one line about a place that just got an agent, for people and the Overlord.
+func (v eloView) explain(p place, ps []place, each float64) string {
+	r, tested := v.rating(p)
+	s := fmt.Sprintf("Elo %.0f", r)
+	if !tested {
+		s = fmt.Sprintf("not tested yet, counted as Elo %.0f", r)
+	}
+	s += fmt.Sprintf(", %.0f%% chance", 100*v.chance(p))
 	if each > 0 {
-		s += fmt.Sprintf(", about %.0f tokens/s each with %d at work, done in about %s", each, p.Used, dur(v.expected(p, each)))
+		s += fmt.Sprintf(", about %.0f tokens/s each with %d at work, right after about %s", each, p.Used, dur(v.expected(p, each)))
+	} else {
+		s += ", speed not measured yet"
 	}
-	if v.chance(p) < lowChance {
+	if v.lastResort(p, ps) {
 		s += " (last resort)"
 	}
 	return s

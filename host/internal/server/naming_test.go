@@ -112,6 +112,6 @@ func TestChatsNameThemselves(t *testing.T) {
 	}
 	set(p, "Goblin", "OC | Some title here", Meta{Kind: "orch", Name: "Goblin"})
 	if look(); name(p) != "Goblin" {
-		t.Fatal("the orchestrator keeps its name:", name(p))
+		t.Fatal("the Overlord keeps its name:", name(p))
 	}
 }

@@ -15,7 +15,7 @@ func names(cs []candidate) string {
 	return strings.Join(out, " ")
 }
 
-// 2026-12-12: the list of reviewers named models that were gone, so the orchestrator used a manual one.
+// 2026-12-12: the list of reviewers named models that were gone, so the Overlord used a manual one.
 func TestReviewersFromLiveNetwork(t *testing.T) {
 	all := []candidate{
 		cand("Desktop", "a", "big", func(c *candidate) { c.Preferred, c.Slots = true, 8 }),

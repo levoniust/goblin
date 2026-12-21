@@ -102,7 +102,7 @@ func survey() []candidate {
 	nv, err := tryNetwork()
 	if err != nil {
 		// this computer's Goblin is restarting (an update): keep the last list; the call itself retries or fails.
-		// (12-03: network() exited here and took the eval's gateway, and so an orchestrator, down with it)
+		// (12-03: network() exited here and took the eval's gateway, and so an Overlord, down with it)
 		fmt.Fprintf(os.Stderr, "(%v; using the last list of models)\n", err)
 		return surveyCache.list
 	}
