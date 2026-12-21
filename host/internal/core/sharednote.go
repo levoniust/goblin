@@ -183,7 +183,7 @@ func (c *Config) SyncNote(ctx context.Context, dataHome string) {
 		os.WriteFile(cache, []byte(text), 0o644)
 	}
 	exe, _ := os.Executable()
-	block := RenderNote(text, l.SharedNoteLevel, c.Name, exe)
+	block := RenderNote(text, l.SharedNoteLevel, c.Name, consoleGoblin(exe))
 	if block == "" {
 		return // an empty note never wipes the files
 	}
@@ -195,6 +195,16 @@ func (c *Config) SyncNote(ctx context.Context, dataHome string) {
 	for _, e := range errs {
 		log.Printf("shared note: %v", e)
 	}
+}
+
+// consoleGoblin: on Windows the host runs as goblinw.exe (no console), which prints nothing in a terminal;
+// agents must be told goblin.exe from the same folder.
+func consoleGoblin(exe string) string {
+	i := strings.LastIndexAny(exe, `/\\`) + 1
+	if strings.EqualFold(exe[i:], "goblinw.exe") {
+		return exe[:i] + "goblin.exe"
+	}
+	return exe
 }
 
 func noteLevel(s string) string {

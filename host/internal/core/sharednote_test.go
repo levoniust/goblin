@@ -138,3 +138,12 @@ func TestCheckConfigSharedNote(t *testing.T) {
 		t.Fatalf("problems %v", p)
 	}
 }
+
+func TestConsoleGoblin(t *testing.T) {
+	if g := consoleGoblin(`C:\AI\goblin\goblinw.exe`); g != `C:\AI\goblin\goblin.exe` {
+		t.Fatal(g)
+	}
+	if g := consoleGoblin("/home/me/.local/bin/goblin"); g != "/home/me/.local/bin/goblin" {
+		t.Fatal(g)
+	}
+}
