@@ -143,6 +143,14 @@ func CheckConfig(b []byte) []string {
 	default:
 		add(lineOf("ssh", -1), "ssh: on or off")
 	}
+	if c.SharedNote != "" && !isWebURL(c.SharedNote) {
+		add(lineOf("shared_note", -1), "shared_note: an http:// or https:// address, or empty")
+	}
+	switch c.SharedNoteLevel {
+	case "", "full", "limited":
+	default:
+		add(lineOf("shared_note_level", -1), "shared_note_level: full or limited")
+	}
 	for i, m := range c.Models {
 		if m.Name == "" || !isWebURL(m.URL) {
 			add(lineOf("models", -1), "models[%d]: needs a name and an http(s) url", i+1)
@@ -217,7 +225,7 @@ func nodeLine(root *yaml.Node, key string, idx int) int {
 var configTmpl = template.Must(template.New("cfg").Funcs(template.FuncMap{"y": yamlValue, "list": yamlBlock}).Parse(
 	`# Goblin node settings. A person or an AI may edit this file.
 # Check it after editing: ` + "`goblin config check`" + ` (or the Settings page of ` + "`goblin ui`" + `).
-# Saved changes to launchers, links, roots, auto_prefer, prefer_hub, never_hub and ssh apply within a few seconds.
+# Saved changes to launchers, links, roots, auto_prefer, prefer_hub, never_hub, ssh and shared_note apply within a few seconds.
 # Everything else (marked "restart" where it matters most) takes effect when Goblin restarts.
 # Every setting has a default: delete a line to go back to it.
 
@@ -269,6 +277,14 @@ auto_prefer:{{list .AutoPrefer}}
 
 # Web pages Switchboard can show; "vigil" is the Vigil tab. Example:  vigil: http://192.168.1.20:30300
 links:{{list .Links}}
+
+# Shared note: one text for the AI agents on every computer, e.g. http://192.168.1.10:30370/home-network.md
+# Goblin fetches it at start and every 15 minutes and writes it into the global instructions of Pi, OpenCode, Claude
+# Code and Codex here (between goblin:home-network markers; the rest of those files is left alone). {pc} becomes
+# this computer's name, {goblin} the path of goblin. Empty = off.
+shared_note: {{y .SharedNote}}
+# full, or limited = leave out the parts between <!-- full --> and <!-- /full --> (e.g. a computer shared with others).
+shared_note_level: {{y .SharedNoteLevel}}
 
 # Folders chats may start in.
 roots:{{list .Roots}}

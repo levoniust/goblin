@@ -196,7 +196,15 @@ func cmdRun(home string) error {
 	srv.StartPrivate(ctx) // before the mesh starts: it changes how hosts are reached
 	go m.Run(ctx)
 	go srv.ControlLoop(ctx)
-	go watchConfig(ctx, home, cfg, srv.SettingsChanged)
+	notePoke := make(chan struct{}, 1)
+	go cfg.RunNote(ctx, home, notePoke)
+	go watchConfig(ctx, home, cfg, func() {
+		srv.SettingsChanged()
+		select {
+		case notePoke <- struct{}{}:
+		default:
+		}
+	})
 	go srv.ServeUI(ctx)
 	go srv.StartAddPage(ctx)
 	go srv.LowerAllChats()

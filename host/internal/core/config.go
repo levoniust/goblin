@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 )
 
-const Version = "0.12.0"
+const Version = "0.13.0"
 
 // API is the major version of the client API (docs/PROTOCOL.md). Changes inside one major version only add things;
 // a breaking change is API 2, and nodes keep serving API 1 for at least one release.
@@ -118,6 +118,9 @@ type Config struct {
 	AutoPrefer []string `json:"auto_prefer,omitempty" yaml:"auto_prefer,omitempty"`
 	// Links: web pages the app can show, shared through /api/info (e.g. "vigil": "http://192.168.1.20:30300").
 	Links map[string]string `json:"links,omitempty" yaml:"links,omitempty"`
+	// SharedNote: http(s) address of the shared note for every agent (sharednote.go); "" = off.
+	SharedNote      string `json:"shared_note,omitempty" yaml:"shared_note,omitempty"`
+	SharedNoteLevel string `json:"shared_note_level,omitempty" yaml:"shared_note_level,omitempty"` // full (default) | limited
 
 	live atomic.Pointer[Live] // reloadable settings in use now (live.go)
 }

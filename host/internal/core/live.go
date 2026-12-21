@@ -8,14 +8,16 @@ import (
 // Live holds the settings that change while Goblin runs (goblin.yaml is reloaded on save). Readers take one snapshot
 // with cfg.Live() and never see half an update. Everything else in Config needs a restart.
 type Live struct {
-	Launchers  []Launcher
-	Links      map[string]string
-	Models     []ModelEndpoint
-	AutoPrefer []string
-	Roots      []string
-	PreferHub  bool
-	NeverHub   bool
-	SSH        bool
+	Launchers       []Launcher
+	Links           map[string]string
+	Models          []ModelEndpoint
+	AutoPrefer      []string
+	Roots           []string
+	PreferHub       bool
+	NeverHub        bool
+	SSH             bool
+	SharedNote      string
+	SharedNoteLevel string
 }
 
 // Live returns the current snapshot of the reloadable settings.
@@ -29,7 +31,7 @@ func (c *Config) Live() *Live {
 
 func (c *Config) snapshot() *Live {
 	return &Live{Launchers: slices.Clone(c.Launchers), Links: maps.Clone(c.Links), Models: slices.Clone(c.Models), AutoPrefer: slices.Clone(c.AutoPrefer), Roots: slices.Clone(c.Roots),
-		PreferHub: c.PreferHub, NeverHub: c.NeverHub, SSH: c.SSH != "off"}
+		PreferHub: c.PreferHub, NeverHub: c.NeverHub, SSH: c.SSH != "off", SharedNote: c.SharedNote, SharedNoteLevel: c.SharedNoteLevel}
 }
 
 // Apply takes the reloadable settings from a newly loaded config. It returns what changed and which changed
@@ -57,6 +59,9 @@ func (c *Config) Apply(n *Config) (changed, needRestart []string) {
 	}
 	if old.SSH != nl.SSH {
 		changed = append(changed, "ssh")
+	}
+	if old.SharedNote != nl.SharedNote || old.SharedNoteLevel != nl.SharedNoteLevel {
+		changed = append(changed, "shared_note")
 	}
 	c.live.Store(nl)
 	for _, f := range []struct {
