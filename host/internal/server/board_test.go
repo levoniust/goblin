@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -153,5 +155,28 @@ func TestBoardNudge(t *testing.T) {
 	s.nudgeBoards()
 	if n := len(board(t, s, "@5").Updates); n != 3 {
 		t.Fatalf("%d updates", n)
+	}
+}
+
+// The agent that asked ("May I use Claude?") can't answer itself; the person's app can.
+func TestAskerCannotAnswer(t *testing.T) {
+	s := boardServer(t)
+	s.boards.byPn["%9"] = &Board{Pane: "%9"}
+	do := func(h http.HandlerFunc, who, body string) int {
+		r := httptest.NewRequest("POST", "/", strings.NewReader(body))
+		r.SetPathValue("sid", "%9")
+		w := httptest.NewRecorder()
+		h(w, r.WithContext(context.WithValue(r.Context(), memberKey, core.Member{ID: who, Name: who})))
+		return w.Code
+	}
+	if c := do(s.postBoard, "agent", `{"op":"ask","text":"May I?","options":["Yes"]}`); c != 200 {
+		t.Fatal(c)
+	}
+	a := `{"question":"` + s.boards.byPn["%9"].Questions[0].ID + `","option":"Yes"}`
+	if c := do(s.answerBoard, "agent", a); c != 403 {
+		t.Fatal("the agent answered itself:", c)
+	}
+	if c := do(s.answerBoard, "phone", a); c != 200 {
+		t.Fatal(c)
 	}
 }

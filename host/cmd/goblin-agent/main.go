@@ -685,7 +685,7 @@ func main() {
 		need(4)
 		// text first, Enter a moment later: TUIs (Claude Code) take long text as a paste and swallow an Enter sent with it
 		h, p := findHost(a[1]), "/api/sessions/"+url.PathEscape(a[2])+"/keys"
-		cloudStopChat(h, a[2])
+		cloudStopChat(h, a[2], strings.Join(a[3:], " "))
 		if err := call(h, "POST", p, map[string]any{"text": strings.Join(a[3:], " ")}, nil); err != nil {
 			die("%v", err)
 		}
@@ -696,7 +696,7 @@ func main() {
 		reportHelper(h, a[2], "", "working")
 	case "keys":
 		need(4)
-		cloudStopChat(findHost(a[1]), a[2])
+		cloudStopChat(findHost(a[1]), a[2], strings.Join(a[3:], ""))
 		if err := call(findHost(a[1]), "POST", "/api/sessions/"+url.PathEscape(a[2])+"/keys", map[string]any{"keys": a[3:]}, nil); err != nil {
 			die("%v", err)
 		}

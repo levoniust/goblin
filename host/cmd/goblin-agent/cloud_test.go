@@ -48,3 +48,17 @@ func TestAllowed(t *testing.T) {
 		}
 	}
 }
+
+func TestShellCloud(t *testing.T) {
+	for text, want := range map[string]bool{
+		"claude -p hi": true, "cd x && ~/.local/bin/claude": true, "CODEX.EXE exec": true, "sh -c 'codex'": true,
+		"ls": false, "cat claude-notes.md": false, "go test ./...": false,
+	} {
+		if shellCloud("shell", text) != want {
+			t.Errorf("%q: want %v", text, want)
+		}
+	}
+	if shellCloud("opencode", "write about claude") {
+		t.Error("only shells: a task may mention it")
+	}
+}

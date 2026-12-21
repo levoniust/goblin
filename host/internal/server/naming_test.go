@@ -112,6 +112,27 @@ func TestChatsNameThemselves(t *testing.T) {
 	}
 	set(p, "Goblin", "OC | Some title here", Meta{Kind: "orch", Name: "Goblin"})
 	if look(); name(p) != "Goblin" {
-		t.Fatal("the Overlord keeps its name:", name(p))
+		t.Fatal("no job yet: the Overlord keeps its name:", name(p))
+	}
+	s.nameFromPrompt(p, "please make four small tools")
+	if look(); name(p) != "Make four small tools" {
+		t.Fatal(name(p))
+	}
+	s.boards.byPn[p] = &Board{Pane: p, Goal: "Four small Python tools, each with its own checks"}
+	if look(); name(p) != "Four small Python tools" {
+		t.Fatal("named after its job:", name(p))
+	}
+	s.boards.byPn[p] = &Board{Pane: p, Goal: "Update version 2.5 of the app"}
+	if look(); name(p) != "Update version 2.5 of the app" {
+		t.Fatal("a new job, a new name:", name(p))
+	}
+	delete(s.boards.byPn, p) // after a reboot the board is put away
+	if look(); name(p) != "Update version 2.5 of the app" {
+		t.Fatal("keeps the last job's name:", name(p))
+	}
+	ren("My boss")
+	s.boards.byPn[p] = &Board{Pane: p, Goal: "Something else entirely"}
+	if look(); name(p) != "My boss" {
+		t.Fatal("a person's name was changed:", name(p))
 	}
 }

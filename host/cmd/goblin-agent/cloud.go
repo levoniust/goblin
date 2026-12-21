@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -65,8 +66,21 @@ func cloudStop(h *hostRef, ls []core.Launcher, kind string) {
 	}
 }
 
+// cloudWord: a line for a shell that names a paid agent's program.
+var cloudWord = regexp.MustCompile(`(?i)(^|[^\w-])(claude|codex)(\.exe|\.cmd)?($|[^\w-])`)
+
+// cloudStopText: a plain shell is a local launcher, but `claude` typed into it uses the plan just as much.
+func cloudStopText(kind, text string) {
+	if gated() && shellCloud(kind, text) {
+		fmt.Fprintln(os.Stderr, "goblin-agent: refused: that would run a paid cloud agent in a shell. Use a local model, or ask: goblin-agent ask-cloud HOST KIND \"<why the local models are not enough>\"")
+		quit(9)
+	}
+}
+
+func shellCloud(kind, text string) bool { return kind == "shell" && cloudWord.MatchString(text) }
+
 // cloudStopChat: the same for a chat that is already open (typing into it uses the plan just as much).
-func cloudStopChat(h *hostRef, id string) {
+func cloudStopChat(h *hostRef, id, text string) {
 	if !gated() {
 		return
 	}
@@ -81,6 +95,7 @@ func cloudStopChat(h *hostRef, id string) {
 				die("%v", err)
 			}
 			cloudStop(h, ls, c.Kind)
+			cloudStopText(c.Kind, text)
 		}
 	}
 }

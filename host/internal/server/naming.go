@@ -14,16 +14,45 @@ import (
 // neither costs a model call:
 //  1. the title the program gives its terminal: Claude Code, OpenCode and Kilo name their conversations there;
 //  2. for the others (Pi), or until there is a title: the first words of the first message (from the hooks).
+// The Overlord is named after its job: the goal on its board, and until there is one its first message.
 // A name a person (or the Overlord, for a worker) chose is never touched. Renaming a chat to "" makes it name itself.
 
 const autoNameMax = 38 // bytes; core.CleanName cuts at 40
 
 // autoNamed: this chat may be named by Goblin.
 func autoNamed(m Meta, l core.Launcher, window string) bool {
-	if l.Orchestrator || m.Kind == "" || m.Kind == "shell" || m.Named {
+	if m.Kind == "" || m.Kind == "shell" || m.Named {
 		return false
 	}
-	return m.Auto || window == l.Name
+	return m.Auto || window == l.Name || l.Orchestrator && (window == "Goblin" || window == "Overlord") // names the apps give it
+}
+
+// goalName: the first part of a job's goal, as short as it still makes sense ("Four small tools, each with ..." -> "Four small tools").
+func goalName(goal string) string {
+	goal = strings.TrimSpace(goal)
+	for i, r := range goal {
+		next := goal[i+utf8.RuneLen(r):]
+		if strings.ContainsRune(",;:(", r) || r == '.' && (next == "" || next[0] == ' ') {
+			if len(strings.Fields(goal[:i])) >= 3 {
+				goal = goal[:i]
+				break
+			}
+		}
+	}
+	return shortName(goal)
+}
+
+// jobName: what the Overlord in this chat is working on ("" = no job yet).
+func (s *Server) jobName(pane string) string {
+	if s.boards == nil {
+		return ""
+	}
+	s.boards.mu.Lock()
+	defer s.boards.mu.Unlock()
+	if x, ok := s.boards.byPn[pane]; ok {
+		return goalName(x.Goal)
+	}
+	return ""
 }
 
 // titleName: the conversation's name in a terminal title, "" when the title says nothing about it.
@@ -131,7 +160,12 @@ func (s *Server) nameChats(ws []term.Window, seen map[string]string) bool {
 			delete(seen, w.Pane)
 			continue
 		}
-		want := titleName(w.Title, w.Cwd, l)
+		var want string
+		if l.Orchestrator {
+			want = s.jobName(w.Pane)
+		} else {
+			want = titleName(w.Title, w.Cwd, l)
+		}
 		if want == "" && !m.Titled {
 			want = m.First
 		}

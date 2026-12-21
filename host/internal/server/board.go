@@ -70,7 +70,8 @@ type Question struct {
 	Option   string   `json:"option,omitempty"`
 	Note     string   `json:"note,omitempty"`
 	Answered int64    `json:"answered,omitempty"`
-	By       string   `json:"by,omitempty"` // the device that answered
+	By       string   `json:"by,omitempty"`    // the device that answered
+	Asker    string   `json:"asker,omitempty"` // the member that asked: never the one that answers
 }
 
 const (
@@ -342,7 +343,7 @@ func (s *Server) postBoard(w http.ResponseWriter, r *http.Request) {
 				opts = append(opts, o)
 			}
 		}
-		q := Question{ID: fmt.Sprintf("q%d", nowMS()), TS: nowMS(), Text: bclip(in.Text, 1000), Options: opts, State: "open"}
+		q := Question{ID: fmt.Sprintf("q%d", nowMS()), TS: nowMS(), Text: bclip(in.Text, 1000), Options: opts, State: "open", Asker: caller(r).ID}
 		x.Questions = append(x.Questions, q)
 		out = map[string]any{"question": q.ID}
 	case "helper":
@@ -399,6 +400,10 @@ func (s *Server) answerBoard(w http.ResponseWriter, r *http.Request) {
 	case q == nil:
 		s.boards.mu.Unlock()
 		http.Error(w, "no such question", 404)
+		return
+	case q.Asker != "" && q.Asker == caller(r).ID: // an agent can't say yes to itself
+		s.boards.mu.Unlock()
+		http.Error(w, "only a person can answer this, in the app", http.StatusForbidden)
 		return
 	case q.State != "open":
 		s.boards.mu.Unlock()
