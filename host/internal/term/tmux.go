@@ -193,11 +193,17 @@ func (t *Tmux) CommandFor(l core.Launcher, resume bool) string {
 		cmd = l.Resume
 	}
 	if cmd == "" {
+		if l.HelperBin != "" {
+			return `env GOBLIN_KIND=shell GOBLIN_HELPER=1 PATH="` + l.HelperBin + `:$PATH" bash -l`
+		}
 		return "env GOBLIN_KIND=shell bash -l"
 	}
 	env := "GOBLIN_KIND=" + l.Kind + " "
 	if l.Claude {
 		env += "CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1 "
+	}
+	if l.HelperBin != "" { // exported, so the shell left after the program has it too
+		env = `export GOBLIN_HELPER=1 PATH="` + l.HelperBin + `:$PATH"; ` + env
 	}
 	return "bash -ic '" + env + cmd + "; exec bash'"
 }

@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 )
 
-const Version = "0.14.1"
+const Version = "0.14.2"
 
 // API is the major version of the client API (docs/PROTOCOL.md). Changes inside one major version only add things;
 // a breaking change is API 2, and nodes keep serving API 1 for at least one release.
@@ -43,6 +43,17 @@ type Launcher struct {
 	Orchestrator bool `json:"orchestrator,omitempty" yaml:"orchestrator,omitempty"`
 	// Health: set by the node (never in goblin.yaml) when the launcher's account can't be used right now (0.5.0).
 	Health *Health `json:"health,omitempty" yaml:"-"`
+	// HelperBin: set for a chat an agent starts (never in goblin.yaml): the folder that stands before the paid agents'
+	// programs on its PATH (server/helper.go).
+	HelperBin string `json:"-" yaml:"-"`
+}
+
+// IsCloud: a paid cloud agent (Claude, ChatGPT), by what the launcher runs too, so a `local: true` left in some
+// computer's goblin.yaml opens nothing.
+func (l Launcher) IsCloud() bool {
+	c := strings.Fields(strings.ToLower(strings.ReplaceAll(l.Command, `\`, "/")))
+	return !l.IsLocal() || l.Claude || l.IsClaudeCode() || l.Icon == "cloud" ||
+		len(c) > 0 && strings.TrimSuffix(filepath.Base(c[0]), ".exe") == "codex"
 }
 
 // IsLocal: the launcher runs on a local model (the Overlord only uses these). Set `local:` in goblin.yaml to be

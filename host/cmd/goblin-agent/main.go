@@ -645,7 +645,8 @@ func main() {
 				quit(code)
 			}
 		}
-		body := map[string]any{"kind": a[2], "prompt": prompt}
+		// an agent started it, also when it is kept (`by` stays empty then): no paid agents in it
+		body := map[string]any{"kind": a[2], "prompt": prompt, "helper": me() != "" || gated()}
 		if !keep {
 			body["by"] = me()
 		}

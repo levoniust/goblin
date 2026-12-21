@@ -3,6 +3,7 @@
 package term
 
 import (
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -103,5 +104,26 @@ func TestTmuxBackend(t *testing.T) {
 	att.Close()
 	if err := b.Kill(wid); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A helper's chat finds the stand-ins for paid agents first, also in the shell left after its program.
+func TestHelperCommand(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(dir+"/claude", []byte("#!/bin/sh\necho stand-in\n"), 0o755)
+	l := core.Launcher{Kind: "pi", Command: "claude; echo H=$GOBLIN_HELPER K=$GOBLIN_KIND", HelperBin: dir}
+	cmd := strings.Replace((&Tmux{}).CommandFor(l, false), "exec bash", "exec claude", 1)
+	out, _ := exec.Command("sh", "-c", cmd).CombinedOutput()
+	if strings.Count(string(out), "stand-in") != 2 || !strings.Contains(string(out), "H=1") {
+		t.Fatalf("%s\n%s", cmd, out)
+	}
+	l.HelperBin = ""
+	if c := (&Tmux{}).CommandFor(l, false); strings.Contains(c, "HELPER=1") {
+		t.Fatal("a person's own chat:", c)
+	}
+	k := &KeeperBackend{}
+	l.HelperBin, l.Command = `C:\g\helper-bin`, ""
+	if c := k.CommandFor(l, false); !strings.Contains(c, `$env:PATH='C:\g\helper-bin;'+$env:PATH`) {
+		t.Fatal(c)
 	}
 }

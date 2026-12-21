@@ -3,7 +3,7 @@
  * working / needs permission / has a question / done and the phone gets alerts.
  *
  * It sends Claude Code-shaped hook events to `goblin hook claude` (one mapping for every harness), only when the
- * state changes. It never blocks Kilo, never prints and ignores every error; outside a Goblin chat (no GOBLIN_KIND)
+ * state changes. It blocks nothing (except paid agents in a helper), never prints and ignores every error; outside a Goblin chat (no GOBLIN_KIND)
  * it does nothing.
  *
  * Install: copy to ~/.config/opencode/plugin/goblin.ts, for Kilo ~/.config/kilo/plugin/goblin.ts (Windows: %USERPROFILE%\.config\kilo\plugin\). The goblin program
@@ -17,6 +17,15 @@ function goblinBin(): string {
   if (process.platform === "win32" && existsSync("C:\\AI\\goblin\\goblin.exe")) return "C:\\AI\\goblin\\goblin.exe";
   return "goblin";
 }
+
+// A helper (a chat another agent started) never runs Claude or ChatGPT: they use a person's paid plan. The same rule stands in
+// the Overlord's guard (goblin-agent/overlord_plugin.js) and in the other plugin; hooks_test.go keeps them equal.
+const helper = !!process.env.GOBLIN_HELPER;
+const NO_CLOUD =
+  "Refused by Goblin: Claude and ChatGPT use the person's paid plan and are never started by a helper. Do it yourself with the tools you have, or say in your answer that you need one and why.";
+const cloudCommand = (c: string) =>
+  /GOBLIN_(LOCAL_ONLY|KIND|CHAT|HELPER)\s*=|\bunset\s+GOBLIN_|\benv\s+(-i|-u)\b/.test(c) ||
+  /(^|[;&|(`\n]|\b(then|do|else)\s)\s*(((\S*\/)?(env|sudo|nohup|exec|command|timeout|time|xargs|npx|setsid|nice)(\s+(-\S+|\d\S*|\w+=\S*))*|((\S*[\/\\])?goblin(\.exe)?\s+)?ssh(\s+-\S+(\s+\w+=\S+)?)*\s+[\w.@-]+|(\S*\/)?(ba|z)?sh\s+-\w*c|\w+=\S*)\s+["']?)*["']?([\w.~$\/\\{}:@-]*[\/\\])?(claude|codex)(\.exe|\.cmd)?(?=\s|$|["'`;&|)])/.test(c);
 
 export const GoblinPlugin = async () => {
   if (!process.env.GOBLIN_KIND) return {};
@@ -43,6 +52,9 @@ export const GoblinPlugin = async () => {
   };
 
   return {
+    "tool.execute.before": async (_: any, { args }: any) => {
+      if (helper && typeof args?.command === "string" && cloudCommand(args.command)) throw new Error(NO_CLOUD);
+    },
     event: async ({ event }: any) => {
       try {
         const t: string = event?.type ?? "";

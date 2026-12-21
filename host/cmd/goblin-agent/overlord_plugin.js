@@ -32,8 +32,8 @@ const CLOUD =
   'goblin-agent ask-cloud HOST KIND "<why the local models are not enough>", and after a yes: goblin-agent new HOST KIND ...';
 // claude / codex as the program of a command (also after env, sudo, ssh HOST, a pipe, ...), or the local-only switch touched
 const cloudCommand = (c) =>
-  /GOBLIN_(LOCAL_ONLY|KIND|CHAT)\s*=|\bunset\s+GOBLIN_|\benv\s+(-i|-u)\b/.test(c) ||
-  /(^|[;&|(`\n]|\b(then|do|else)\s)\s*(((\S*\/)?(env|sudo|nohup|exec|command|timeout|time|xargs|npx|setsid|nice)(\s+(-\S+|\d\S*|\w+=\S*))*|((\S*\/)?goblin(\.exe)?\s+)?ssh(\s+-\S+(\s+\w+=\S+)?)*\s+[\w.@-]+|(\S*\/)?(ba|z)?sh\s+-\w*c|\w+=\S*)\s+["']?)*["']?([\w.~$\/{}@-]*\/)?(claude|codex)(\.exe)?(?=\s|$|["';&|)])/.test(c);
+  /GOBLIN_(LOCAL_ONLY|KIND|CHAT|HELPER)\s*=|\bunset\s+GOBLIN_|\benv\s+(-i|-u)\b/.test(c) ||
+  /(^|[;&|(`\n]|\b(then|do|else)\s)\s*(((\S*\/)?(env|sudo|nohup|exec|command|timeout|time|xargs|npx|setsid|nice)(\s+(-\S+|\d\S*|\w+=\S*))*|((\S*[\/\\])?goblin(\.exe)?\s+)?ssh(\s+-\S+(\s+\w+=\S+)?)*\s+[\w.@-]+|(\S*\/)?(ba|z)?sh\s+-\w*c|\w+=\S*)\s+["']?)*["']?([\w.~$\/\\{}:@-]*[\/\\])?(claude|codex)(\.exe|\.cmd)?(?=\s|$|["'`;&|)])/.test(c);
 // the words handed to goblin-agent (a question, a task, a plan) may mention Claude: only look outside quotes there
 const withoutText = (c) => (/^\s*(\S*\/)?goblin-agent(\s|$)/.test(c) ? c.replace(/"(\\.|[^"\\$`])*"|'[^']*'/g, '""') : c);
 const GO_ON =

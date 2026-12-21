@@ -2,8 +2,8 @@
  * Goblin extension for the Pi coding agent (https://pi.dev): tells Goblin what the chat is doing, so Switchboard shows
  * it as working / done and the phone gets an alert when Pi finishes.
  *
- * It sends Claude Code-shaped hook events to `goblin hook claude` (one mapping for both harnesses). It never blocks
- * Pi, never prints and ignores every error; outside a Goblin chat (no GOBLIN_KIND) it does nothing.
+ * It sends Claude Code-shaped hook events to `goblin hook claude` (one mapping for both harnesses). It blocks nothing
+ * (except paid agents in a helper), never prints and ignores every error; outside a Goblin chat (no GOBLIN_KIND) it does nothing.
  *
  * Install: copy to ~/.pi/agent/extensions/goblin.ts (Windows: %USERPROFILE%\.pi\agent\extensions\, or the folder in
  * PI_CODING_AGENT_DIR). The goblin program is found as GOBLIN_BIN, else C:\AI\goblin\goblin.exe on Windows, else
@@ -25,6 +25,15 @@ function goblinBin(): string {
   return "goblin";
 }
 
+// A helper (a chat another agent started) never runs Claude or ChatGPT: they use a person's paid plan. The same rule stands in
+// the Overlord's guard (goblin-agent/overlord_plugin.js) and in the other plugin; hooks_test.go keeps them equal.
+const helper = !!process.env.GOBLIN_HELPER;
+const NO_CLOUD =
+  "Refused by Goblin: Claude and ChatGPT use the person's paid plan and are never started by a helper. Do it yourself with the tools you have, or say in your answer that you need one and why.";
+const cloudCommand = (c: string) =>
+  /GOBLIN_(LOCAL_ONLY|KIND|CHAT|HELPER)\s*=|\bunset\s+GOBLIN_|\benv\s+(-i|-u)\b/.test(c) ||
+  /(^|[;&|(`\n]|\b(then|do|else)\s)\s*(((\S*\/)?(env|sudo|nohup|exec|command|timeout|time|xargs|npx|setsid|nice)(\s+(-\S+|\d\S*|\w+=\S*))*|((\S*[\/\\])?goblin(\.exe)?\s+)?ssh(\s+-\S+(\s+\w+=\S+)?)*\s+[\w.@-]+|(\S*\/)?(ba|z)?sh\s+-\w*c|\w+=\S*)\s+["']?)*["']?([\w.~$\/\\{}:@-]*[\/\\])?(claude|codex)(\.exe|\.cmd)?(?=\s|$|["'`;&|)])/.test(c);
+
 export default function (pi: any) {
   if (!process.env.GOBLIN_KIND) return; // not a Goblin chat
   const bin = goblinBin();
@@ -42,6 +51,10 @@ export default function (pi: any) {
     }
   };
 
+  pi.on("tool_call", async (event: any) => {
+    const c = event?.input?.command;
+    if (helper && typeof c === "string" && cloudCommand(c)) return { block: true, reason: NO_CLOUD };
+  });
   pi.on("before_agent_start", async (event: any) => {
     if (event?.messageType !== "user") return;
     lastText = failed = "";

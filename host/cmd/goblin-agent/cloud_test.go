@@ -61,4 +61,15 @@ func TestShellCloud(t *testing.T) {
 	if shellCloud("opencode", "write about claude") {
 		t.Error("only shells: a task may mention it")
 	}
+	if !shellCloud("opencode", "claude -p hi") || !shellCloud("pi", "codex") || shellCloud("pi", "claude is a name, explain it") {
+		t.Error("the shell left behind by an agent")
+	}
+	t.Setenv("GOBLIN_KIND", "opencode")
+	if gated() {
+		t.Error("a chat of the person's own")
+	}
+	t.Setenv("GOBLIN_HELPER", "1")
+	if !gated() {
+		t.Error("a helper's chat")
+	}
 }

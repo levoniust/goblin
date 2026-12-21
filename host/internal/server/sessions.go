@@ -24,6 +24,7 @@ type Meta struct {
 	Name    string `json:"name"`
 	Created int64  `json:"created"`
 	By      string `json:"by,omitempty"`     // the chat that started this one ("<host id>/<pane>"), e.g. the Overlord
+	Helper  bool   `json:"helper,omitempty"` // an agent started it: no paid agents in it (helper.go), also after a reboot
 	Auto    bool   `json:"auto,omitempty"`   // Goblin named it (naming.go)
 	Named   bool   `json:"named,omitempty"`  // a person named it: never touch
 	First   string `json:"first,omitempty"`  // a name from its first message
@@ -184,14 +185,17 @@ func inside(p, root string) bool {
 	return np == nr || strings.HasPrefix(np, strings.TrimRight(nr, string(os.PathSeparator))+string(os.PathSeparator))
 }
 
-func (s *Server) start(kind, cwd, name string, resume bool) (string, string, error) {
+func (s *Server) start(kind, cwd, name string, resume, helper bool) (string, string, error) {
 	l, _ := s.launcher(kind)
+	if helper && !l.IsCloud() { // a cloud agent was allowed by the person (goblin-agent asks first)
+		l.HelperBin = s.helperBin()
+	}
 	wid, pane, err := s.term.NewWindow(name, cwd, s.term.CommandFor(l, resume))
 	if err != nil {
 		return "", "", err
 	}
 	s.meta.mu.Lock()
-	s.meta.Live[pane] = Meta{Kind: kind, Cwd: cwd, Name: name, Created: time.Now().UnixMilli()}
+	s.meta.Live[pane] = Meta{Kind: kind, Cwd: cwd, Name: name, Created: time.Now().UnixMilli(), Helper: helper}
 	s.meta.save()
 	s.meta.mu.Unlock()
 	s.ev.broadcast(map[string]any{"type": "sessions"})
@@ -204,6 +208,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		Cwd    string `json:"cwd"`
 		Name   string `json:"name"`
 		By     string `json:"by"`     // who asked for it (a chat), shown by the app
+		Helper bool   `json:"helper"` // an agent started it (also without By: a chat it does not look after)
 		Prompt string `json:"prompt"` // typed into the chat once its program is ready
 	}
 	if readBody(r, &in) != nil {
@@ -227,7 +232,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = l.Name
 	}
-	wid, pane, err := s.start(l.Kind, cwd, name, false)
+	wid, pane, err := s.start(l.Kind, cwd, name, false, in.Helper || in.By != "")
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -375,7 +380,7 @@ func (s *Server) resume(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				cwd = s.cfg.Live().Roots[0]
 			}
-			if _, pane, err := s.start(m.Kind, cwd, m.Name, true); err == nil {
+			if _, pane, err := s.start(m.Kind, cwd, m.Name, true, m.Helper || m.By != ""); err == nil {
 				started++
 				s.meta.mu.Lock()
 				n := s.meta.Live[pane]

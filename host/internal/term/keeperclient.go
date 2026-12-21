@@ -119,10 +119,17 @@ func (k *KeeperBackend) CommandFor(l core.Launcher, resume bool) string {
 	if resume && l.Resume != "" {
 		cmd = l.Resume
 	}
+	env := ""
+	if l.HelperBin != "" {
+		env = "$env:GOBLIN_HELPER='1'; $env:PATH='" + strings.ReplaceAll(l.HelperBin, "'", "''") + ";'+$env:PATH; "
+	}
 	if cmd == "" {
+		if env != "" {
+			return `powershell.exe -NoLogo -NoExit -Command "` + env + `"`
+		}
 		return "powershell.exe -NoLogo"
 	}
-	env := "$env:GOBLIN_KIND='" + l.Kind + "'; "
+	env += "$env:GOBLIN_KIND='" + l.Kind + "'; "
 	if l.Claude {
 		env += "$env:CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN='1'; "
 	}

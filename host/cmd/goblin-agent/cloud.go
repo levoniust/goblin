@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -17,15 +16,11 @@ import (
 
 const cloudYes = "Yes, for this job"
 
-// gated: this runs for the Overlord (also when it dropped GOBLIN_LOCAL_ONLY), or somebody asked for local only.
-func gated() bool { return localOnly || isOverlord() }
+// gated: this runs for the Overlord (also when it dropped GOBLIN_LOCAL_ONLY) or in a helper's chat, or somebody asked
+// for local only.
+func gated() bool { return localOnly || isOverlord() || os.Getenv("GOBLIN_HELPER") != "" }
 
-// isCloud: by what the launcher runs too, so a `local: true` left in some computer's goblin.yaml opens nothing.
-func isCloud(l core.Launcher) bool {
-	c := strings.Fields(strings.ReplaceAll(l.Command, `\`, "/"))
-	return !l.IsLocal() || l.Claude || l.IsClaudeCode() || l.Icon == "cloud" ||
-		len(c) > 0 && strings.TrimSuffix(filepath.Base(c[0]), ".exe") == "codex"
-}
+func isCloud(l core.Launcher) bool { return l.IsCloud() }
 
 func cloudQuestion(host, label string) string {
 	return fmt.Sprintf("May I use %s on %s for this job? It counts toward that plan's limits.", label, host)
@@ -77,7 +72,12 @@ func cloudStopText(kind, text string) {
 	}
 }
 
-func shellCloud(kind, text string) bool { return kind == "shell" && cloudWord.MatchString(text) }
+// cloudStart: such a program as the whole line, in any chat: after its agent ended there is a shell in it.
+var cloudStart = regexp.MustCompile(`(?i)^\s*(\S*[/\\])?(claude|codex)(\.exe|\.cmd)?(\s+-.*|\s*)$`)
+
+func shellCloud(kind, text string) bool {
+	return kind == "shell" && cloudWord.MatchString(text) || cloudStart.MatchString(text)
+}
 
 // cloudStopChat: the same for a chat that is already open (typing into it uses the plan just as much).
 func cloudStopChat(h *hostRef, id, text string) {
